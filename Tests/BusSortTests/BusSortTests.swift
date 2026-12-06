@@ -577,4 +577,146 @@ struct BusSortTests {
             #expect(r3.amount > r1.amount)
         }
     }
+
+    @Test("Fresh GameViewModel defaults busVisualStyle to .clayExtruded (Option 1B)")
+    @MainActor
+    func testFreshViewModelDefaultsBusVisualStyleToClayExtruded() {
+        let suiteName = "com.anya.BusSortTests.styleDefault.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let key = "styleDefaultTest"
+
+        let vm = GameViewModel(
+            levelNumber: 1,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(vm.busVisualStyle == .clayExtruded)
+        #expect(BusVisualStyle.allCases == [.clayExtruded, .mattePillow, .classicSatin])
+    }
+
+    @Test("Changing busVisualStyle to .mattePillow and .classicSatin persists via GameProgressStore and reloads accurately")
+    @MainActor
+    func testBusVisualStylePersistsAndReloadsAllStyles() {
+        let suiteName = "com.anya.BusSortTests.stylePersist.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let key = "stylePersistTest"
+
+        let vm1 = GameViewModel(
+            levelNumber: 5,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(vm1.busVisualStyle == .clayExtruded)
+
+        // Change to .mattePillow and verify persisted + reloaded
+        vm1.busVisualStyle = .mattePillow
+        let loadedMatte = GameProgressStore.load(key: key, defaults: testDefaults)
+        #expect(loadedMatte?.busVisualStyle == .mattePillow)
+
+        let vm2 = GameViewModel(
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(vm2.busVisualStyle == .mattePillow)
+
+        // Change to .classicSatin and verify persisted + reloaded
+        vm2.busVisualStyle = .classicSatin
+        let loadedClassic = GameProgressStore.load(key: key, defaults: testDefaults)
+        #expect(loadedClassic?.busVisualStyle == .classicSatin)
+
+        let vm3 = GameViewModel(
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(vm3.busVisualStyle == .classicSatin)
+
+        // Round-trip back to .clayExtruded
+        vm3.busVisualStyle = .clayExtruded
+        let loadedClay = GameProgressStore.load(key: key, defaults: testDefaults)
+        #expect(loadedClay?.busVisualStyle == .clayExtruded)
+
+        let vm4 = GameViewModel(
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(vm4.busVisualStyle == .clayExtruded)
+    }
+
+    @Test("Decoding legacy SavedGameProgress JSON (missing busVisualStyle) succeeds and defaults to .clayExtruded")
+    @MainActor
+    func testLegacySavedGameProgressDecodesWithoutBusVisualStyle() throws {
+        let legacyJSON = """
+        {
+            "currentLevel": 7,
+            "highestUnlockedLevel": 10,
+            "completedLevels": [1, 2, 3, 4, 5, 6],
+            "isSoundEnabled": true,
+            "isZenMode": false,
+            "coins": 420,
+            "boosterCounts": {"extraBay": 2},
+            "customCapacityFilter": [3, 9, 18, 27]
+        }
+        """
+        let data = try #require(legacyJSON.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(SavedGameProgress.self, from: data)
+        #expect(decoded.currentLevel == 7)
+        #expect(decoded.highestUnlockedLevel == 10)
+        #expect(decoded.coins == 420)
+        #expect(decoded.busVisualStyle == nil)
+
+        // Store raw legacy JSON in UserDefaults and verify GameViewModel defaults to .clayExtruded
+        let suiteName = "com.anya.BusSortTests.legacyStyle.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let key = "legacyStyleTest"
+        testDefaults.set(data, forKey: key)
+
+        let restoredVM = GameViewModel(
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(restoredVM.levelConfig.levelNumber == 7)
+        #expect(restoredVM.busVisualStyle == .clayExtruded)
+    }
+
+    @Test("resetAllProgress() resets busVisualStyle to .clayExtruded")
+    @MainActor
+    func testResetAllProgressResetsBusVisualStyleToClayExtruded() {
+        let suiteName = "com.anya.BusSortTests.resetStyle.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        let key = "resetStyleTest"
+
+        let vm = GameViewModel(
+            levelNumber: 5,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        vm.busVisualStyle = .classicSatin
+        #expect(vm.busVisualStyle == .classicSatin)
+
+        vm.resetAllProgress()
+        #expect(vm.busVisualStyle == .clayExtruded)
+
+        // Reloading after reset also yields .clayExtruded
+        let reloadedVM = GameViewModel(
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: key,
+            storageDefaults: testDefaults
+        )
+        #expect(reloadedVM.busVisualStyle == .clayExtruded)
+    }
 }

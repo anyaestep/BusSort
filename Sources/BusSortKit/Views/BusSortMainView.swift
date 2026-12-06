@@ -78,6 +78,7 @@ public struct BusSortMainView: View {
                                 extraBayFreeCount: viewModel.boosterCounts[.extraBay, default: 0],
                                 isVIPBoostSelected: viewModel.isVIPAirliftModeActive,
                                 isDangerLowBays: viewModel.isDangerLowBays,
+                                busVisualStyle: viewModel.busVisualStyle,
                                 onSelectVIPBay: {
                                     viewModel.activateBooster(.vipAirlift)
                                 },
@@ -149,7 +150,8 @@ public struct BusSortMainView: View {
                             boardAnchors: boardAnchors,
                             isWildcard: matchingBus?.isWildcard ?? false,
                             hasAdoptedWildcardColor: matchingBus?.hasAdoptedWildcardColor ?? false,
-                            isFeverMode: viewModel.isFeverMode
+                            isFeverMode: viewModel.isFeverMode,
+                            busVisualStyle: viewModel.busVisualStyle
                         )
                     }
                 }
@@ -887,9 +889,91 @@ private struct LevelAndCapacitySettingsSheet: View {
                         }
                     }
 
-                    Divider()
+                        Divider()
 
-                    Button(role: .destructive) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("BUS VISUAL STYLE")
+                                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.secondary)
+
+                            VStack(spacing: 8) {
+                                ForEach(BusVisualStyle.allCases) { style in
+                                    let isSelected = viewModel.busVisualStyle == style
+                                    Button {
+                                        viewModel.busVisualStyle = style
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            ZStack {
+                                                if style == .clayExtruded {
+                                                    BusExtrudedSkirtView(
+                                                        color: .crimson,
+                                                        thickness: 16,
+                                                        length: 42
+                                                    )
+                                                    .rotationEffect(.degrees(90))
+                                                    .offset(y: 3.0)
+                                                }
+                                                UniformBusSpriteView(
+                                                    color: .crimson,
+                                                    capacity: 9,
+                                                    thickness: 16,
+                                                    length: 42,
+                                                    style: style
+                                                )
+                                                .rotationEffect(.degrees(90))
+                                            }
+                                            .frame(width: 48, height: 24)
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 6) {
+                                                    Text(style.rawValue)
+                                                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                                                        .foregroundStyle(.primary)
+                                                    if style == .clayExtruded {
+                                                        Text("Default")
+                                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                                            .foregroundStyle(isSelected ? Theme.positive : Theme.inkSoft)
+                                                            .padding(.horizontal, 6)
+                                                            .padding(.vertical, 2)
+                                                            .background(
+                                                                Capsule().fill(
+                                                                    isSelected
+                                                                        ? Theme.positive.opacity(0.16)
+                                                                        : Color.secondary.opacity(0.14)
+                                                                )
+                                                            )
+                                                    }
+                                                }
+                                                Text(style.subtitle)
+                                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                                    .foregroundStyle(.secondary)
+                                            }
+
+                                            Spacer(minLength: 4)
+
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 18, weight: .semibold))
+                                                .foregroundStyle(isSelected ? Color.green : Color.secondary.opacity(0.45))
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(isSelected ? Color.green.opacity(0.16) : Color.secondary.opacity(0.09))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .strokeBorder(isSelected ? Color.green : Color.clear, lineWidth: 1.5)
+                                                )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
                         showingResetConfirmation = true
                     } label: {
                         Label("Reset Saved Progress", systemImage: "trash")
@@ -1221,6 +1305,7 @@ private struct BusDrivingTransitHostView: View {
     var isWildcard: Bool = false
     var hasAdoptedWildcardColor: Bool = false
     var isFeverMode: Bool = false
+    var busVisualStyle: BusVisualStyle = .clayExtruded
 
     @State private var progress: CGFloat = 0.0
 
@@ -1232,6 +1317,7 @@ private struct BusDrivingTransitHostView: View {
             isWildcard: isWildcard,
             hasAdoptedWildcardColor: hasAdoptedWildcardColor,
             isFeverMode: isFeverMode,
+            busVisualStyle: busVisualStyle,
             progress: progress
         )
         .onAppear {
@@ -1252,6 +1338,7 @@ private struct BusDrivingTransitView: View, Animatable {
     let isWildcard: Bool
     let hasAdoptedWildcardColor: Bool
     let isFeverMode: Bool
+    let busVisualStyle: BusVisualStyle
     var progress: CGFloat
 
     var animatableData: CGFloat {
@@ -1314,7 +1401,8 @@ private struct BusDrivingTransitView: View, Animatable {
                     length: busLength,
                     isWildcard: isWildcard,
                     hasAdoptedWildcardColor: hasAdoptedWildcardColor,
-                    uprightCounterRotation: .degrees(-angleDeg)
+                    uprightCounterRotation: .degrees(-angleDeg),
+                    style: busVisualStyle
                 )
                 .rotationEffect(.degrees(angleDeg))
                 .scaleEffect(activeScale)
@@ -1369,7 +1457,8 @@ private struct BusDrivingTransitView: View, Animatable {
                         length: busLength,
                         isWildcard: isWildcard,
                         hasAdoptedWildcardColor: hasAdoptedWildcardColor,
-                        uprightCounterRotation: .degrees(-blendedAngleDeg)
+                        uprightCounterRotation: .degrees(-blendedAngleDeg),
+                        style: busVisualStyle
                     )
                     .rotationEffect(.degrees(blendedAngleDeg))
                     .scaleEffect(activeScale)

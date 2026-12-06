@@ -16,6 +16,7 @@ public struct HoldingBaysView: View {
     public let extraBayFreeCount: Int
     public let isVIPBoostSelected: Bool
     public let isDangerLowBays: Bool
+    public let busVisualStyle: BusVisualStyle
     public let onSelectVIPBay: () -> Void
     public let onUnlockExtraBay: () -> Void
 
@@ -47,6 +48,7 @@ public struct HoldingBaysView: View {
         extraBayFreeCount: Int = 0,
         isVIPBoostSelected: Bool = false,
         isDangerLowBays: Bool = false,
+        busVisualStyle: BusVisualStyle = .clayExtruded,
         onSelectVIPBay: @escaping () -> Void = {},
         onUnlockExtraBay: @escaping () -> Void = {}
     ) {
@@ -58,6 +60,7 @@ public struct HoldingBaysView: View {
         self.extraBayFreeCount = extraBayFreeCount
         self.isVIPBoostSelected = isVIPBoostSelected
         self.isDangerLowBays = isDangerLowBays
+        self.busVisualStyle = busVisualStyle
         self.onSelectVIPBay = onSelectVIPBay
         self.onUnlockExtraBay = onUnlockExtraBay
     }
@@ -157,7 +160,8 @@ public struct HoldingBaysView: View {
                         isVIPSelected: bayIdx == 0 && isVIPBoostSelected,
                         isReceivingPassenger: isReceivingPassenger,
                         isIncomingBus: isIncomingBus,
-                        isDangerWarning: isLastEmptyRegularBay
+                        isDangerWarning: isLastEmptyRegularBay,
+                        busVisualStyle: busVisualStyle
                     )
                     .background(
                         GeometryReader { bayGeo in
@@ -388,6 +392,7 @@ private struct CurbsideLoadingBayView: View {
     let isReceivingPassenger: Bool
     let isIncomingBus: Bool
     let isDangerWarning: Bool
+    let busVisualStyle: BusVisualStyle
 
     @State private var dangerPulse: Bool = false
 
@@ -442,24 +447,56 @@ private struct CurbsideLoadingBayView: View {
                 let departDX = -departShift * CGFloat(sin(theta))
                 let departDY = departShift * CGFloat(cos(theta))
 
-                UniformBusSpriteView(
-                    color: bus.color,
-                    secondaryColor: bus.secondaryColor,
-                    capacity: bus.capacity,
-                    thickness: exactThickness,
-                    length: exactLength,
-                    seatsFilled: bus.totalBoardedCount,
-                    primaryBoarded: bus.boardedCount,
-                    secondaryBoarded: bus.secondaryBoardedCount,
-                    primaryCapacity: bus.primaryCapacity,
-                    secondaryCapacity: bus.secondaryCapacity,
-                    isWildcard: bus.isWildcard,
-                    hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor
-                )
+                ZStack {
+                    if busVisualStyle == .clayExtruded {
+                        BusExtrudedSkirtView(
+                            color: bus.color,
+                            secondaryColor: bus.secondaryColor,
+                            thickness: exactThickness,
+                            length: exactLength,
+                            isMystery: false,
+                            isWildcard: bus.isWildcard,
+                            hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor
+                        )
+                        .rotationEffect(.degrees(angleDegrees))
+                        .offset(y: max(2.4, exactThickness * 0.17))
+                        .shadow(
+                            color: Color(red: 0.22, green: 0.28, blue: 0.38).opacity(0.14),
+                            radius: 2.0,
+                            x: 0,
+                            y: 1.8
+                        )
+                    }
+
+                    UniformBusSpriteView(
+                        color: bus.color,
+                        secondaryColor: bus.secondaryColor,
+                        capacity: bus.capacity,
+                        thickness: exactThickness,
+                        length: exactLength,
+                        seatsFilled: bus.totalBoardedCount,
+                        primaryBoarded: bus.boardedCount,
+                        secondaryBoarded: bus.secondaryBoardedCount,
+                        primaryCapacity: bus.primaryCapacity,
+                        secondaryCapacity: bus.secondaryCapacity,
+                        isWildcard: bus.isWildcard,
+                        hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor,
+                        style: busVisualStyle
+                    )
+                    .rotationEffect(.degrees(angleDegrees))
+                    .shadow(
+                        color: busVisualStyle == .clayExtruded
+                            ? Color.clear
+                            : (busVisualStyle == .mattePillow
+                                ? bus.color.deepShadowColor.opacity(0.24)
+                                : Theme.ambientShadow),
+                        radius: 2.5,
+                        x: 0,
+                        y: 2.0
+                    )
+                }
                 .scaleEffect(isDeparting ? 0.92 : (isReceivingPassenger ? 1.05 : 1.0))
-                .rotationEffect(.degrees(angleDegrees))
-                .shadow(color: Theme.ambientShadow, radius: 2.5, x: 0, y: 2.0)
-                .offset(x: dxWorld + departDX, y: dyWorld + departDY)
+                .offset(x: dxWorld + departDX, y: dyWorld + departDY + (busVisualStyle == .clayExtruded ? -1.0 : 0))
                 .opacity(isDeparting ? 0.0 : 1.0)
                 .animation(.spring(response: 0.14, dampingFraction: 0.72), value: bus.boardedGroupCount)
                 .animation(.easeIn(duration: 0.24), value: isDeparting)

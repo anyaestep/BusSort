@@ -69,7 +69,17 @@ public struct ParkingLotGridView: View {
                         .position(x: ox, y: oy)
                     }
 
-                    ForEach(viewModel.buses.filter { $0.state == .inLot }) { bus in
+                    let activeStyle = viewModel.busVisualStyle
+                    let inLotBuses = viewModel.buses
+                        .filter { $0.state == .inLot }
+                        .sorted { lhs, rhs in
+                            if lhs.gridBounds.maxRow != rhs.gridBounds.maxRow {
+                                return lhs.gridBounds.maxRow < rhs.gridBounds.maxRow
+                            }
+                            return lhs.gridBounds.minCol < rhs.gridBounds.minCol
+                        }
+
+                    ForEach(inLotBuses) { bus in
                         let bounds = bus.gridBounds
                         let spanCols = CGFloat(bounds.maxCol - bounds.minCol + 1)
                         let spanRows = CGFloat(bounds.maxRow - bounds.minRow + 1)
@@ -81,7 +91,7 @@ public struct ParkingLotGridView: View {
                         let busLength = max(busThickness * 1.4, cellSpan * cellSize - gap)
 
                         let centerX = (CGFloat(bounds.minCol) + spanCols * 0.5) * cellSize
-                        let centerY = (CGFloat(bounds.minRow) + spanRows * 0.5) * cellSize
+                        let centerY = (CGFloat(bounds.minRow) + spanRows * 0.5) * cellSize + (activeStyle == .clayExtruded ? -1.2 : 0)
 
                         let isBlockedTap = viewModel.blockedBusID == bus.id
                         let isBlocker = viewModel.blockerBusID == bus.id
@@ -92,44 +102,85 @@ public struct ParkingLotGridView: View {
                         let isDimmedByFocus = hasBlockedFocus && !isBlockedTap && !isBlocker
                         let frameW = isHorizontal ? busLength : busThickness
                         let frameH = isHorizontal ? busThickness : busLength
+                        let skirtDepth = max(3.0, busThickness * 0.19)
 
-                        UniformBusSpriteView(
-                            color: bus.color,
-                            secondaryColor: bus.secondaryColor,
-                            capacity: bus.capacity,
-                            thickness: busThickness,
-                            length: busLength,
-                            isMystery: bus.isMystery,
-                            lockRemaining: bus.lockRemaining,
-                            moveDeadline: bus.moveDeadline,
-                            isWildcard: bus.isWildcard,
-                            hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor,
-                            uprightCounterRotation: -bus.direction.rotationAngle
-                        )
-                        .rotationEffect(bus.direction.rotationAngle)
-                        .frame(width: frameW, height: frameH)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: busThickness * 0.34, style: .continuous)
-                                .strokeBorder(
-                                    isExpired
-                                        ? Color(red: 0.96, green: 0.20, blue: 0.22)
-                                        : (isBlocker
-                                            ? Color.white
-                                            : (isHinted ? Theme.gold : (isUrgentTimer ? Color(red: 0.96, green: 0.24, blue: 0.24).opacity(0.85) : Color.clear))),
-                                    lineWidth: (isExpired || isBlocker || isHinted) ? 2.6 : (isUrgentTimer ? 1.8 : 0)
+                        ZStack {
+                            if activeStyle == .clayExtruded {
+                                // Screen-space 2.5D extruded lower skirt applied AFTER rotation so it always projects straight down (+Y)
+                                BusExtrudedSkirtView(
+                                    color: bus.color,
+                                    secondaryColor: bus.secondaryColor,
+                                    thickness: busThickness,
+                                    length: busLength,
+                                    isMystery: bus.isMystery,
+                                    isWildcard: bus.isWildcard,
+                                    hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor
                                 )
-                        )
-                        // World-space drop shadow applied AFTER rotation so shadow always casts straight down (+Y)
-                        .shadow(
-                            color: isExpired
-                                ? Color(red: 0.95, green: 0.20, blue: 0.22).opacity(0.75)
-                                : (isBlocker
-                                    ? Color(red: 0.93, green: 0.33, blue: 0.35).opacity(0.65)
-                                    : Theme.ambientShadow),
-                            radius: (isBlocker || isExpired) ? 6 : 2.5,
-                            x: 0,
-                            y: (isBlocker || isExpired) ? 0 : 2.2
-                        )
+                                .rotationEffect(bus.direction.rotationAngle)
+                                .frame(width: frameW, height: frameH)
+                                .offset(y: skirtDepth)
+                                .shadow(
+                                    color: Color(red: 0.22, green: 0.28, blue: 0.38).opacity(0.14),
+                                    radius: 2.2,
+                                    x: 0,
+                                    y: 2.0
+                                )
+                            }
+
+                            UniformBusSpriteView(
+                                color: bus.color,
+                                secondaryColor: bus.secondaryColor,
+                                capacity: bus.capacity,
+                                thickness: busThickness,
+                                length: busLength,
+                                isMystery: bus.isMystery,
+                                lockRemaining: bus.lockRemaining,
+                                moveDeadline: bus.moveDeadline,
+                                isWildcard: bus.isWildcard,
+                                hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor,
+                                uprightCounterRotation: -bus.direction.rotationAngle,
+                                style: activeStyle
+                            )
+                            .rotationEffect(bus.direction.rotationAngle)
+                            .frame(width: frameW, height: frameH)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: busThickness * 0.34, style: .continuous)
+                                    .strokeBorder(
+                                        isExpired
+                                            ? Color(red: 0.96, green: 0.20, blue: 0.22)
+                                            : (isBlocker
+                                                ? Color.white
+                                                : (isHinted ? Theme.gold : (isUrgentTimer ? Color(red: 0.96, green: 0.24, blue: 0.24).opacity(0.85) : Color.clear))),
+                                        lineWidth: (isExpired || isBlocker || isHinted) ? 2.6 : (isUrgentTimer ? 1.8 : 0)
+                                    )
+                            )
+                            // World-space grounded shadow applied AFTER rotation so shadow always casts straight down (+Y)
+                            .shadow(
+                                color: isExpired
+                                    ? Color(red: 0.95, green: 0.20, blue: 0.22).opacity(0.75)
+                                    : (isBlocker
+                                        ? Color(red: 0.93, green: 0.33, blue: 0.35).opacity(0.65)
+                                        : (activeStyle == .clayExtruded
+                                            ? Color.clear
+                                            : (activeStyle == .classicSatin
+                                                ? Theme.ambientShadow
+                                                : (bus.isMystery
+                                                    ? Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.24)
+                                                    : bus.color.deepShadowColor.opacity(0.28))))),
+                                radius: (isBlocker || isExpired) ? 6 : (activeStyle == .classicSatin ? 2.5 : 2.6),
+                                x: activeStyle == .mattePillow ? 0.4 : 0,
+                                y: (isBlocker || isExpired) ? 0 : (activeStyle == .classicSatin ? 2.0 : 2.5)
+                            )
+                            .shadow(
+                                color: activeStyle == .mattePillow
+                                    ? Color(red: 0.18, green: 0.22, blue: 0.30).opacity(0.10)
+                                    : Color.clear,
+                                radius: 1.4,
+                                x: 0,
+                                y: 1.4
+                            )
+                        }
+                        .frame(width: frameW, height: frameH)
                         .contentShape(Rectangle())
                         .opacity(isDimmedByFocus ? 0.62 : 1.0)
                         .scaleEffect(
@@ -143,7 +194,7 @@ public struct ParkingLotGridView: View {
                             x: centerX + (isBlockedTap ? CGFloat(bus.direction.colDelta) * 4.5 : 0),
                             y: centerY + (isBlockedTap ? CGFloat(bus.direction.rowDelta) * 4.5 : 0)
                         )
-                        .zIndex(isExpired ? 30 : (isBlocker || isHinted ? 20 : 1))
+                        .zIndex(isExpired ? 30 : (isBlocker || isHinted ? 20 : 1.0 + Double(bounds.maxRow) * 0.01))
                         .onTapGesture {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
                                 _ = viewModel.tapBus(bus.id)
@@ -250,6 +301,7 @@ public struct UniformBusSpriteView: View {
     public let isWildcard: Bool
     public let hasAdoptedWildcardColor: Bool
     public let uprightCounterRotation: Angle
+    public let style: BusVisualStyle
 
     public init(
         color: PassengerColor,
@@ -267,7 +319,8 @@ public struct UniformBusSpriteView: View {
         moveDeadline: Int? = nil,
         isWildcard: Bool = false,
         hasAdoptedWildcardColor: Bool = false,
-        uprightCounterRotation: Angle = .zero
+        uprightCounterRotation: Angle = .zero,
+        style: BusVisualStyle = .clayExtruded
     ) {
         self.color = color
         self.secondaryColor = secondaryColor
@@ -285,6 +338,7 @@ public struct UniformBusSpriteView: View {
         self.isWildcard = isWildcard
         self.hasAdoptedWildcardColor = hasAdoptedWildcardColor
         self.uprightCounterRotation = uprightCounterRotation
+        self.style = style
     }
 
     public var body: some View {
@@ -298,9 +352,11 @@ public struct UniformBusSpriteView: View {
         let roofH = max(8, length - roofTop - inset - 2.2)
 
         let isUnassignedWildcard = isWildcard && !hasAdoptedWildcardColor
-        let bodyFill: Color = isMystery ? Color(red: 0.42, green: 0.46, blue: 0.54) : color.primaryColor
-        let topSheen: Color = isMystery ? Color.white.opacity(0.22) : (isUnassignedWildcard ? Color.white.opacity(0.32) : color.highlightColor.opacity(0.28))
-        let bottomShade: Color = isMystery ? Color.black.opacity(0.20) : (isUnassignedWildcard ? Color(red: 0.56, green: 0.36, blue: 0.03).opacity(0.22) : color.accentColor.opacity(0.22))
+        let bodyFill: Color = isMystery ? Color(red: 0.48, green: 0.52, blue: 0.60) : color.primaryColor
+        let bodyHi: Color = isMystery ? Color(red: 0.62, green: 0.66, blue: 0.74) : color.highlightColor
+        let bodyShade: Color = isMystery ? Color(red: 0.36, green: 0.40, blue: 0.48) : color.accentColor
+        let topSheen: Color = isMystery ? Color.white.opacity(0.14) : (isUnassignedWildcard ? Color.white.opacity(0.20) : Color.white.opacity(0.12))
+        let bottomShade: Color = isMystery ? Color.black.opacity(0.16) : (isUnassignedWildcard ? Color(red: 0.56, green: 0.36, blue: 0.03).opacity(0.20) : color.deepShadowColor.opacity(0.20))
         let medallionBg: Color = isMystery ? Color.black.opacity(0.38) : (isUnassignedWildcard ? Color(red: 0.54, green: 0.34, blue: 0.04).opacity(0.45) : color.deepShadowColor.opacity(0.48))
         let wheelPairs: Int = capacity >= 18 ? 3 : 2
         let wheelWidth: CGFloat = max(1.4, thickness * 0.085)
@@ -323,66 +379,139 @@ public struct UniformBusSpriteView: View {
                     let wy = (frac - 0.5) * length
                     HStack {
                         Capsule()
-                            .fill(Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.55))
+                            .fill(Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.50))
                             .frame(width: wheelWidth, height: wheelLength)
                         Spacer(minLength: 0)
                         Capsule()
-                            .fill(Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.55))
+                            .fill(Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.50))
                             .frame(width: wheelWidth, height: wheelLength)
                     }
-                    .frame(width: thickness + wheelWidth * 0.70)
+                    .frame(width: thickness + wheelWidth * 0.65)
                     .offset(y: wy)
                 }
             }
             .frame(width: thickness, height: length)
             .zIndex(-1)
 
-            // 1. Asymmetric matte-enamel chassis body (supports VIP Charter Wildcard & 2-Color Split Articulated Coaches on L31+!)
+            // 1. Style-driven vehicle chassis (.clayExtruded, .mattePillow, or .classicSatin)
             ZStack(alignment: .top) {
                 if isUnassignedWildcard && !isMystery {
-                    chassisShape
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.961, green: 0.863, blue: 0.518), // #F5DC84
-                                    Color(red: 0.902, green: 0.659, blue: 0.090), // #E6A817
-                                    Color(red: 0.788, green: 0.541, blue: 0.071)  // #C98A12
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                    switch style {
+                    case .clayExtruded:
+                        chassisShape
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.985, green: 0.905, blue: 0.580),
+                                        Color(red: 0.925, green: 0.695, blue: 0.125),
+                                        Color(red: 0.925, green: 0.695, blue: 0.125)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
+                    case .mattePillow:
+                        chassisShape
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.961, green: 0.863, blue: 0.518), // #F5DC84
+                                        Color(red: 0.902, green: 0.659, blue: 0.090), // #E6A817
+                                        Color(red: 0.788, green: 0.541, blue: 0.071)  // #C98A12
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    case .classicSatin:
+                        chassisShape
+                            .fill(Color(red: 0.910, green: 0.680, blue: 0.120))
+                    }
                 } else {
-                    chassisShape
-                        .fill(bodyFill)
+                    switch style {
+                    case .clayExtruded:
+                        chassisShape
+                            .fill(
+                                LinearGradient(
+                                    colors: [bodyHi, bodyFill, bodyFill],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    case .mattePillow:
+                        chassisShape
+                            .fill(
+                                LinearGradient(
+                                    colors: [bodyHi.opacity(0.95), bodyFill, bodyFill, bodyShade],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    case .classicSatin:
+                        chassisShape
+                            .fill(bodyFill)
+                    }
 
                     if let sec = secondaryColor, !isMystery {
                         // Rear cabin colored in `secondaryColor` with a crisp white articulated joint seam
                         VStack(spacing: 0) {
                             Color.clear.frame(height: length * 0.50)
                             Rectangle()
-                                .fill(Color.white.opacity(0.90))
+                                .fill(Color.white.opacity(0.88))
                                 .frame(height: 1.8)
-                            sec.primaryColor
+                            switch style {
+                            case .clayExtruded:
+                                LinearGradient(
+                                    colors: [sec.highlightColor, sec.primaryColor, sec.primaryColor],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            case .mattePillow:
+                                LinearGradient(
+                                    colors: [sec.highlightColor.opacity(0.95), sec.primaryColor, sec.primaryColor, sec.accentColor],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            case .classicSatin:
+                                sec.primaryColor
+                            }
                         }
                         .clipShape(chassisShape)
                     }
                 }
             }
-            .overlay(
-                chassisShape
-                    .fill(
-                        LinearGradient(
-                            colors: [topSheen, Color.clear, bottomShade],
-                            startPoint: .top,
-                            endPoint: .bottom
+            .overlay {
+                switch style {
+                case .clayExtruded:
+                    EmptyView()
+                case .mattePillow:
+                    chassisShape
+                        .fill(
+                            LinearGradient(
+                                colors: [topSheen, Color.clear, bottomShade],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
-                    )
-            )
-            // Soft color-matched enamel outer rim
+                case .classicSatin:
+                    chassisShape
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    isUnassignedWildcard && !isMystery ? Color.white.opacity(0.28) : bodyHi.opacity(0.28),
+                                    Color.clear,
+                                    isUnassignedWildcard && !isMystery ? Color(red: 0.72, green: 0.48, blue: 0.04).opacity(0.22) : bodyShade.opacity(0.22)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                }
+            }
+            // Style-matched rim for clean separation on packed boards
             .overlay {
                 if lockRemaining > 0 {
-                    chassisShape.strokeBorder(Color.white.opacity(0.88), lineWidth: 1.45)
+                    chassisShape.strokeBorder(Color.white.opacity(0.92), lineWidth: 1.45)
                 } else if let deadline = moveDeadline {
                     chassisShape.strokeBorder(
                         deadline <= 4 ? Color(red: 0.92, green: 0.24, blue: 0.26) : Theme.gold,
@@ -393,36 +522,92 @@ public struct UniformBusSpriteView: View {
                 } else if isWildcard && hasAdoptedWildcardColor && !isMystery {
                     chassisShape.strokeBorder(Theme.gold.opacity(0.75), lineWidth: 1.25)
                 } else if color.isRare && !isMystery {
-                    chassisShape.strokeBorder(Theme.gold.opacity(0.80), lineWidth: 1.15)
+                    chassisShape.strokeBorder(Theme.gold.opacity(0.82), lineWidth: 1.15)
                 } else if let sec = secondaryColor, !isMystery {
-                    chassisShape.strokeBorder(
-                        LinearGradient(
-                            colors: [color.deepShadowColor.opacity(0.48), sec.deepShadowColor.opacity(0.48)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.9
-                    )
+                    switch style {
+                    case .clayExtruded:
+                        chassisShape.strokeBorder(
+                            LinearGradient(
+                                colors: [color.accentColor.opacity(0.32), sec.accentColor.opacity(0.32)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.0
+                        )
+                    case .mattePillow:
+                        chassisShape.strokeBorder(
+                            LinearGradient(
+                                colors: [color.accentColor.opacity(0.72), sec.accentColor.opacity(0.72)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.05
+                        )
+                    case .classicSatin:
+                        chassisShape.strokeBorder(
+                            LinearGradient(
+                                colors: [color.deepShadowColor.opacity(0.48), sec.deepShadowColor.opacity(0.48)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.0
+                        )
+                    }
                 } else {
-                    chassisShape.strokeBorder(
-                        isMystery ? Color.black.opacity(0.28) : color.deepShadowColor.opacity(0.48),
-                        lineWidth: 0.9
-                    )
+                    switch style {
+                    case .clayExtruded:
+                        chassisShape.strokeBorder(bodyShade.opacity(0.32), lineWidth: 1.0)
+                    case .mattePillow:
+                        chassisShape.strokeBorder(
+                            isMystery ? Color(red: 0.30, green: 0.34, blue: 0.42).opacity(0.55) : color.accentColor.opacity(0.72),
+                            lineWidth: 1.05
+                        )
+                    case .classicSatin:
+                        chassisShape.strokeBorder(
+                            isMystery ? Color(red: 0.28, green: 0.32, blue: 0.40).opacity(0.48) : color.deepShadowColor.opacity(0.48),
+                            lineWidth: 1.0
+                        )
+                    }
                 }
             }
-            // Subtle molded-enamel inner specular highlight rim
-            .overlay(
-                chassisShape
-                    .inset(by: 0.9)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.34), Color.white.opacity(0.06)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-            )
+            // Style-matched top-left edge bevel
+            .overlay {
+                switch style {
+                case .clayExtruded:
+                    chassisShape
+                        .inset(by: 0.95)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.45), Color.white.opacity(0.10), Color.clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.0
+                        )
+                case .mattePillow:
+                    chassisShape
+                        .inset(by: 0.95)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.28), Color.white.opacity(0.06), Color.clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.95
+                        )
+                case .classicSatin:
+                    chassisShape
+                        .inset(by: 0.9)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.22), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.8
+                        )
+                }
+            }
             .frame(width: thickness, height: length)
 
             // 2. Twin warm-white front LED headlights on the nose bumper
@@ -453,18 +638,28 @@ public struct UniformBusSpriteView: View {
             .frame(width: thickness)
             .offset(y: length - 2.6)
 
-            // 3. Bold curved smoked-glass panoramic front windshield with sky glint (ONLY at the front!)
+            // 3. Panoramic front windshield tuned per visual style
             ZStack {
+                let windshieldColors: [Color] = {
+                    switch style {
+                    case .clayExtruded:
+                        return [Color(red: 0.28, green: 0.42, blue: 0.62), Color(red: 0.48, green: 0.70, blue: 0.90)]
+                    case .mattePillow:
+                        return [Color(red: 0.22, green: 0.40, blue: 0.62), Color(red: 0.42, green: 0.64, blue: 0.86)]
+                    case .classicSatin:
+                        return [Theme.ink.opacity(0.82), Theme.ink.opacity(0.58)]
+                    }
+                }()
                 UnevenRoundedRectangle(
                     topLeadingRadius: noseCorner * 0.65,
-                    bottomLeadingRadius: 1.8,
-                    bottomTrailingRadius: 1.8,
+                    bottomLeadingRadius: 2.0,
+                    bottomTrailingRadius: 2.0,
                     topTrailingRadius: noseCorner * 0.65,
                     style: .continuous
                 )
                 .fill(
                     LinearGradient(
-                        colors: [Theme.ink.opacity(0.82), Theme.ink.opacity(0.58)],
+                        colors: windshieldColors,
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -472,30 +667,45 @@ public struct UniformBusSpriteView: View {
                 .overlay(
                     UnevenRoundedRectangle(
                         topLeadingRadius: noseCorner * 0.65,
-                        bottomLeadingRadius: 1.8,
-                        bottomTrailingRadius: 1.8,
+                        bottomLeadingRadius: 2.0,
+                        bottomTrailingRadius: 2.0,
                         topTrailingRadius: noseCorner * 0.65,
                         style: .continuous
                     )
-                    .strokeBorder(color == .coral ? Color.white.opacity(0.32) : Color.clear, lineWidth: 0.6)
+                    .strokeBorder(color == .coral ? Color.white.opacity(0.36) : Color.black.opacity(0.14), lineWidth: 0.65)
                 )
 
                 Capsule()
-                    .fill(Color.white.opacity(0.42))
-                    .frame(width: roofW * 0.56, height: 1.2)
-                    .offset(y: -windshieldH * 0.15)
+                    .fill(Color.white.opacity(style == .classicSatin ? 0.36 : 0.45))
+                    .frame(width: roofW * 0.52, height: 1.2)
+                    .offset(x: -roofW * 0.06, y: -windshieldH * 0.16)
             }
             .frame(width: roofW, height: windshieldH)
             .offset(y: nosePad)
 
             // 4. Clean Roof Deck with Large High-Contrast Centered Direction Arrow (or high-contrast recessed Seat Map in Dock)
             ZStack {
-                RoundedRectangle(cornerRadius: max(2.4, tailCorner * 0.7), style: .continuous)
-                    .fill(seatsFilled != nil ? Color.black.opacity(0.24) : Color.white.opacity(0.18))
+                let roofGradient: LinearGradient = {
+                    if seatsFilled != nil {
+                        return LinearGradient(colors: [Color.black.opacity(0.24), Color.black.opacity(0.24)], startPoint: .top, endPoint: .bottom)
+                    }
+                    switch style {
+                    case .clayExtruded:
+                        return LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    case .mattePillow:
+                        return LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    case .classicSatin:
+                        return LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)
+                    }
+                }()
+                RoundedRectangle(cornerRadius: max(2.8, tailCorner * 0.7), style: .continuous)
+                    .fill(roofGradient)
                     .overlay(
                         RoundedRectangle(cornerRadius: max(2.4, tailCorner * 0.7), style: .continuous)
                             .strokeBorder(
-                                seatsFilled != nil ? Color.white.opacity(0.30) : Color.white.opacity(0.24),
+                                seatsFilled != nil
+                                    ? Color.white.opacity(0.30)
+                                    : Color.white.opacity(style == .clayExtruded ? 0.32 : 0.24),
                                 lineWidth: seatsFilled != nil ? 0.7 : 0.6
                             )
                     )
@@ -674,6 +884,71 @@ public struct UniformBusSpriteView: View {
                 )
                 .frame(width: thickness, height: length)
                 .allowsHitTesting(false)
+            }
+        }
+        .frame(width: thickness, height: length)
+    }
+}
+
+/// Screen-space 2.5D extruded lower skirt for `.clayExtruded` vehicles.
+/// Rotate this view to match the vehicle's heading, then apply `.offset(y: ...)` AFTER rotation
+/// so the 2.5D clay thickness always projects straight down `+Y` in screen space.
+public struct BusExtrudedSkirtView: View {
+    public let color: PassengerColor
+    public let secondaryColor: PassengerColor?
+    public let thickness: CGFloat
+    public let length: CGFloat
+    public let isMystery: Bool
+    public let isWildcard: Bool
+    public let hasAdoptedWildcardColor: Bool
+
+    public init(
+        color: PassengerColor,
+        secondaryColor: PassengerColor? = nil,
+        thickness: CGFloat,
+        length: CGFloat,
+        isMystery: Bool = false,
+        isWildcard: Bool = false,
+        hasAdoptedWildcardColor: Bool = false
+    ) {
+        self.color = color
+        self.secondaryColor = secondaryColor
+        self.thickness = thickness
+        self.length = length
+        self.isMystery = isMystery
+        self.isWildcard = isWildcard
+        self.hasAdoptedWildcardColor = hasAdoptedWildcardColor
+    }
+
+    public var body: some View {
+        let noseCorner = min(thickness * 0.44, length * 0.28)
+        let tailCorner = min(thickness * 0.24, length * 0.16)
+        let isUnassignedWildcard = isWildcard && !hasAdoptedWildcardColor
+        let chassisShape = UnevenRoundedRectangle(
+            topLeadingRadius: noseCorner,
+            bottomLeadingRadius: tailCorner,
+            bottomTrailingRadius: tailCorner,
+            topTrailingRadius: noseCorner,
+            style: .continuous
+        )
+
+        ZStack(alignment: .top) {
+            if isUnassignedWildcard && !isMystery {
+                chassisShape.fill(Color(red: 0.78, green: 0.55, blue: 0.08))
+            } else {
+                chassisShape.fill(
+                    isMystery
+                        ? Color(red: 0.36, green: 0.40, blue: 0.48)
+                        : color.accentColor
+                )
+
+                if let sec = secondaryColor, !isMystery {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: length * 0.50)
+                        sec.accentColor
+                    }
+                    .clipShape(chassisShape)
+                }
             }
         }
         .frame(width: thickness, height: length)

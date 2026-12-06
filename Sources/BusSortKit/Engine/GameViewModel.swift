@@ -255,6 +255,13 @@ public final class GameViewModel: ObservableObject {
             }
         }
     }
+    @Published public var busVisualStyle: BusVisualStyle = .clayExtruded {
+        didSet {
+            if isInitialized {
+                saveProgress()
+            }
+        }
+    }
 
     public var worldTheme: WorldTheme {
         WorldTheme.forLevel(levelConfig.levelNumber)
@@ -379,6 +386,7 @@ public final class GameViewModel: ObservableObject {
             self.levelStars = saved.levelStars ?? [:]
             self.isSoundEnabled = saved.isSoundEnabled ?? true
             self.isZenMode = saved.isZenMode
+            self.busVisualStyle = saved.busVisualStyle ?? .clayExtruded
             TactileFeedbackEngine.shared.isEnabled = self.isSoundEnabled
             var validFilter = Set(saved.customCapacityFilter.map(Bus.normalizeCapacity))
             // Migrate pre-XL saves (`[3, 9, 18]`) so the new 27-seat XL bus is enabled automatically!
@@ -481,7 +489,8 @@ public final class GameViewModel: ObservableObject {
             coins: coins,
             boosterCounts: rawBoosters,
             customCapacityFilter: Array(customCapacityFilter).sorted(),
-            activeLevel: activeSnapshot
+            activeLevel: activeSnapshot,
+            busVisualStyle: busVisualStyle
         )
         GameProgressStore.save(progress, key: storageKey, defaults: storageDefaults)
     }
@@ -601,6 +610,7 @@ public final class GameViewModel: ObservableObject {
         self.levelStars = [:]
         self.boostersUsedInCurrentLevel = 0
         self.customCapacityFilter = Set(Bus.allValidCapacities)
+        self.busVisualStyle = .clayExtruded
         loadLevel(1)
     }
 

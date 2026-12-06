@@ -107,6 +107,23 @@ public enum WorldTheme: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Selectable visual rendering styles for buses across the parking lot, holding bays, and transit overlay.
+public enum BusVisualStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case clayExtruded = "Soft Clay 2.5D"
+    case mattePillow = "Matte Pillow 3D"
+    case classicSatin = "Classic Satin"
+
+    public var id: String { rawValue }
+
+    public var subtitle: String {
+        switch self {
+        case .clayExtruded: return "Tactile 2.5D extruded clay"
+        case .mattePillow:  return "Soft pillowy 3D matte"
+        case .classicSatin: return "Clean satin enamel finish"
+        }
+    }
+}
+
 /// Calibrated, eye-friendly matte-enamel passenger and bus colors with high perceptual separation.
 public enum PassengerColor: String, CaseIterable, Codable, Sendable, Identifiable {
     case crimson = "Red"
@@ -1395,6 +1412,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
     public var boosterCounts: [String: Int]
     public var customCapacityFilter: [Int]
     public var activeLevel: SavedActiveLevelState?
+    public var busVisualStyle: BusVisualStyle?
 
     public init(
         currentLevel: Int = 1,
@@ -1406,7 +1424,8 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
         coins: Int = 250,
         boosterCounts: [String: Int] = [:],
         customCapacityFilter: [Int] = Bus.allValidCapacities,
-        activeLevel: SavedActiveLevelState? = nil
+        activeLevel: SavedActiveLevelState? = nil,
+        busVisualStyle: BusVisualStyle? = nil
     ) {
         self.currentLevel = max(1, currentLevel)
         self.highestUnlockedLevel = max(self.currentLevel, highestUnlockedLevel)
@@ -1418,11 +1437,12 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
         self.boosterCounts = boosterCounts
         self.customCapacityFilter = customCapacityFilter
         self.activeLevel = activeLevel
+        self.busVisualStyle = busVisualStyle
     }
 
     private enum CodingKeys: String, CodingKey {
         case currentLevel, highestUnlockedLevel, completedLevels, levelStars, isSoundEnabled
-        case isZenMode, coins, boosterCounts, customCapacityFilter, activeLevel
+        case isZenMode, coins, boosterCounts, customCapacityFilter, activeLevel, busVisualStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -1439,6 +1459,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
         self.boosterCounts = try c.decodeIfPresent([String: Int].self, forKey: .boosterCounts) ?? [:]
         self.customCapacityFilter = try c.decodeIfPresent([Int].self, forKey: .customCapacityFilter) ?? Bus.allValidCapacities
         self.activeLevel = try c.decodeIfPresent(SavedActiveLevelState.self, forKey: .activeLevel)
+        self.busVisualStyle = try c.decodeIfPresent(BusVisualStyle.self, forKey: .busVisualStyle)
     }
 }
 
