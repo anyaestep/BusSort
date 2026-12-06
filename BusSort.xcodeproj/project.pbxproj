@@ -1,0 +1,310 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000012B00000000000001 /* GameModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000112B00000000000001 /* GameModels.swift */; };
+		A10000022B00000000000001 /* LevelGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000122B00000000000001 /* LevelGenerator.swift */; };
+		A10000032B00000000000001 /* GameViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000132B00000000000001 /* GameViewModel.swift */; };
+		A10000042B00000000000001 /* StationQueuesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000142B00000000000001 /* StationQueuesView.swift */; };
+		A10000052B00000000000001 /* HoldingBaysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000152B00000000000001 /* HoldingBaysView.swift */; };
+		A10000062B00000000000001 /* ParkingLotGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000162B00000000000001 /* ParkingLotGridView.swift */; };
+		A10000072B00000000000001 /* BusSortMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000172B00000000000001 /* BusSortMainView.swift */; };
+		A10000082B00000000000001 /* BusSortApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000182B00000000000001 /* BusSortApp.swift */; };
+		A10000092B00000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A100001A2B00000000000001 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000102B00000000000001 /* BusSort.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BusSort.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000112B00000000000001 /* GameModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameModels.swift; sourceTree = "<group>"; };
+		A10000122B00000000000001 /* LevelGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LevelGenerator.swift; sourceTree = "<group>"; };
+		A10000132B00000000000001 /* GameViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameViewModel.swift; sourceTree = "<group>"; };
+		A10000142B00000000000001 /* StationQueuesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationQueuesView.swift; sourceTree = "<group>"; };
+		A10000152B00000000000001 /* HoldingBaysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldingBaysView.swift; sourceTree = "<group>"; };
+		A10000162B00000000000001 /* ParkingLotGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParkingLotGridView.swift; sourceTree = "<group>"; };
+		A10000172B00000000000001 /* BusSortMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusSortMainView.swift; sourceTree = "<group>"; };
+		A10000182B00000000000001 /* BusSortApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusSortApp.swift; sourceTree = "<group>"; };
+		A10000192B00000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A100001A2B00000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A10000202B00000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A10000302B00000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A10000192B00000000000001 /* Info.plist */,
+				A100001A2B00000000000001 /* Assets.xcassets */,
+				A10000312B00000000000001 /* Sources */,
+				A10000362B00000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A10000312B00000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				A10000322B00000000000001 /* BusSortKit */,
+				A10000352B00000000000001 /* BusSortApp */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		A10000322B00000000000001 /* BusSortKit */ = {
+			isa = PBXGroup;
+			children = (
+				A10000332B00000000000001 /* Models */,
+				A10000342B00000000000001 /* Engine */,
+				A10000372B00000000000001 /* Views */,
+			);
+			path = BusSortKit;
+			sourceTree = "<group>";
+		};
+		A10000332B00000000000001 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				A10000112B00000000000001 /* GameModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		A10000342B00000000000001 /* Engine */ = {
+			isa = PBXGroup;
+			children = (
+				A10000122B00000000000001 /* LevelGenerator.swift */,
+				A10000132B00000000000001 /* GameViewModel.swift */,
+			);
+			path = Engine;
+			sourceTree = "<group>";
+		};
+		A10000352B00000000000001 /* BusSortApp */ = {
+			isa = PBXGroup;
+			children = (
+				A10000182B00000000000001 /* BusSortApp.swift */,
+			);
+			path = BusSortApp;
+			sourceTree = "<group>";
+		};
+		A10000362B00000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000102B00000000000001 /* BusSort.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A10000372B00000000000001 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				A10000142B00000000000001 /* StationQueuesView.swift */,
+				A10000152B00000000000001 /* HoldingBaysView.swift */,
+				A10000162B00000000000001 /* ParkingLotGridView.swift */,
+				A10000172B00000000000001 /* BusSortMainView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A10000402B00000000000001 /* BusSort */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000502B00000000000001 /* Build configuration list for PBXNativeTarget "BusSort" */;
+			buildPhases = (
+				A10000412B00000000000001 /* Sources */,
+				A10000202B00000000000001 /* Frameworks */,
+				A10000212B00000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BusSort;
+			productName = BusSort;
+			productReference = A10000102B00000000000001 /* BusSort.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A10000452B00000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = A10000512B00000000000001 /* Build configuration list for PBXProject "BusSort" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A10000302B00000000000001;
+			productRefGroup = A10000362B00000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A10000402B00000000000001 /* BusSort */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A10000212B00000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000092B00000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A10000412B00000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000012B00000000000001 /* GameModels.swift in Sources */,
+				A10000022B00000000000001 /* LevelGenerator.swift in Sources */,
+				A10000032B00000000000001 /* GameViewModel.swift in Sources */,
+				A10000042B00000000000001 /* StationQueuesView.swift in Sources */,
+				A10000052B00000000000001 /* HoldingBaysView.swift in Sources */,
+				A10000062B00000000000001 /* ParkingLotGridView.swift in Sources */,
+				A10000072B00000000000001 /* BusSortMainView.swift in Sources */,
+				A10000082B00000000000001 /* BusSortApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A10000602B00000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.BusSort;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.anya.playground.BusSortGame;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10000612B00000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.BusSort;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.anya.playground.BusSortGame;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A10000622B00000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A10000632B00000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A10000502B00000000000001 /* Build configuration list for PBXNativeTarget "BusSort" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000602B00000000000001 /* Debug */,
+				A10000612B00000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000512B00000000000001 /* Build configuration list for PBXProject "BusSort" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000622B00000000000001 /* Debug */,
+				A10000632B00000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A10000452B00000000000001 /* Project object */;
+}
