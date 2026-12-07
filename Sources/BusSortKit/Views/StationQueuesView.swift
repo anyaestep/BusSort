@@ -22,6 +22,7 @@ public struct StationQueuesView: View {
     public let onRestart: () -> Void
     public let onOpenGuide: () -> Void
     public let onOpenLevels: () -> Void
+    public let onOpenLevelPicker: () -> Void
 
     /// 28 flush 3-abreast rows (each = 3 passengers = 84 people) march in a dense beaded chain around the carousel!
     public static let revolvingCircleCapacity = 28
@@ -45,7 +46,8 @@ public struct StationQueuesView: View {
         onToggleSound: @escaping () -> Void = {},
         onRestart: @escaping () -> Void = {},
         onOpenGuide: @escaping () -> Void = {},
-        onOpenLevels: @escaping () -> Void = {}
+        onOpenLevels: @escaping () -> Void = {},
+        onOpenLevelPicker: @escaping () -> Void = {}
     ) {
         self.circlePassengers = circlePassengers
         self.queues = queues
@@ -64,6 +66,7 @@ public struct StationQueuesView: View {
         self.onRestart = onRestart
         self.onOpenGuide = onOpenGuide
         self.onOpenLevels = onOpenLevels
+        self.onOpenLevelPicker = onOpenLevelPicker
     }
 
     private var leftPassengers: [Passenger] {
@@ -317,8 +320,8 @@ public struct StationQueuesView: View {
                             isVIPRider: passenger.isVIPRider,
                             vipMovesRemaining: passenger.vipMovesRemaining
                         )
-                        .saturation(isInBoardingGate ? 1.0 : 0.35)
-                        .opacity(isInBoardingGate ? 1.0 : 0.30)
+                        .saturation(isInBoardingGate ? 1.0 : 0.88)
+                        .opacity(isInBoardingGate ? 1.0 : 0.55)
                         .rotationEffect(rowAngle)
                         .position(x: px, y: py)
                         .zIndex(isInBoardingGate ? (400.0 + Double(py)) : (250.0 + Double(py)))
@@ -346,38 +349,41 @@ public struct StationQueuesView: View {
 
                         Spacer(minLength: 4)
 
-                        HStack(alignment: .center, spacing: 5) {
-                            Text("Level \(levelNumber)")
-                                .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.78)
-                            if isZenMode {
-                                HStack(spacing: 2) {
-                                    Image(systemName: "leaf.fill")
-                                        .font(.system(size: 7.5, weight: .bold))
-                                    Text("ZEN")
-                                        .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                                        .tracking(0.4)
-                                }
-                                .foregroundStyle(Theme.positive)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Theme.positive.opacity(0.15)))
-                                .fixedSize()
-                            } else {
-                                Text(layoutArchetype.title)
-                                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                                    .foregroundStyle(Theme.inkSoft)
+                        Button(action: onOpenLevelPicker) {
+                            HStack(alignment: .center, spacing: 5) {
+                                Text("Level \(levelNumber)")
+                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Theme.ink)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.72)
+                                    .minimumScaleFactor(0.78)
+                                if isZenMode {
+                                    HStack(spacing: 2) {
+                                        Image(systemName: "leaf.fill")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                        Text("ZEN")
+                                            .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                                            .tracking(0.4)
+                                    }
+                                    .foregroundStyle(Theme.positive)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Theme.positive.opacity(0.15)))
+                                    .fixedSize()
+                                } else {
+                                    Text(layoutArchetype.title)
+                                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                                        .foregroundStyle(Theme.inkSoft)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.72)
+                                }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Theme.card.opacity(0.92)))
+                            .overlay(Capsule().strokeBorder(Theme.slotEdge.opacity(0.8), lineWidth: 0.8))
+                            .shadow(color: Theme.ambientShadow, radius: 4, y: 1.5)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Theme.card.opacity(0.92)))
-                        .overlay(Capsule().strokeBorder(Theme.slotEdge.opacity(0.8), lineWidth: 0.8))
-                        .shadow(color: Theme.ambientShadow, radius: 4, y: 1.5)
+                        .buttonStyle(.plain)
                         .layoutPriority(1)
 
                         Spacer(minLength: 4)
