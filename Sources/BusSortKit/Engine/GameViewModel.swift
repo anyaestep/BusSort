@@ -347,7 +347,7 @@ public final class GameViewModel: ObservableObject {
     private var currentLevelSeed: UInt64 = 1
     private var initialGeneratedLevel: GeneratedLevel?
     private var undoStack: [GameSnapshot] = []
-    private var isProcessingWave: Bool = false
+    @Published public private(set) var isProcessingWave: Bool = false
     private var needsAdditionalBoardingPass: Bool = false
     private var pendingVIPRiderTicks: Int = 0
     private var boardingTask: Task<Void, Never>?
@@ -1599,15 +1599,14 @@ public final class GameViewModel: ObservableObject {
         return addedCount > 0
     }
 
-    /// Schedules an animated boarding wave (or queues a follow-up pass if one is already running).
+    /// Schedules an animated boarding wave (or queues a follow-up pass if one is already running or queued).
     private func scheduleBoardingWaves() {
         guard status == .playing else { return }
-        if isProcessingWave {
+        if isProcessingWave || boardingTask != nil {
             needsAdditionalBoardingPass = true
             return
         }
         let gen = sessionGenerationID
-        boardingTask?.cancel()
         boardingTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.runAnimatedBoardingWaves(generation: gen)
@@ -1616,7 +1615,12 @@ public final class GameViewModel: ObservableObject {
 
     /// Runs boarding waves with fast, snappy animations and reloads open circle slots from the queue!
     private func runAnimatedBoardingWaves(generation gen: UUID) async {
-        guard !isProcessingWave, gen == sessionGenerationID, status == .playing else { return }
+        guard !Task.isCancelled, !isProcessingWave, gen == sessionGenerationID, status == .playing else {
+            if sessionGenerationID == gen && !isProcessingWave {
+                boardingTask = nil
+            }
+            return
+        }
         isProcessingWave = true
         defer {
             if self.sessionGenerationID == gen {

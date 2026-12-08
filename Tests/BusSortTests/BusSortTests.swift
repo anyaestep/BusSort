@@ -966,6 +966,129 @@ struct BusSortTests {
         #expect(vm2.holdingBays[2] == tandemB.id)
     }
 
+    @Test("Animated Linked Tandem Pair boards BOTH buses immediately upon arrival without waiting for a third bus")
+    @MainActor
+    func testLinkedTandemAnimatedDualBoardingWithoutNextBus() async throws {
+        let groupID = UUID()
+        let tandemA = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 4), GridCoord(row: 5, col: 4)],
+            linkedGroupID: groupID
+        )
+        let tandemB = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 5), GridCoord(row: 5, col: 5)],
+            linkedGroupID: groupID
+        )
+        let config = LevelConfig(
+            levelNumber: 45,
+            gridRows: 16,
+            gridCols: 16,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 2,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [tandemA, tandemB],
+            circlePassengers: [
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .cobalt, queueIndex: -1, circleSlot: 1)
+            ],
+            queues: [[], []],
+            solutionOrder: [tandemA.id, tandemB.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 45, animationsEnabled: true, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        #expect(vm.tapBus(tandemA.id) == true)
+
+        // Wait up to 2.5s for both animated transits (0.38s) + boarding + departure to settle automatically
+        for _ in 0..<50 {
+            if vm.status == .won { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        #expect(vm.bus(for: tandemA.id)?.state == .departed)
+        #expect(vm.bus(for: tandemB.id)?.state == .departed)
+        #expect(vm.status == .won)
+    }
+
+    @Test("Animated Linked Tandem Pair dispatched alongside an active wave boards both tandem partner and docked buses, then re-enables Undo")
+    @MainActor
+    func testLinkedTandemAnimatedAlongsideActiveWaveAndCanUndo() async throws {
+        let groupID = UUID()
+        let leadBus = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let tandemA = Bus(
+            color: .amethyst,
+            capacity: 9,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 4), GridCoord(row: 5, col: 4), GridCoord(row: 6, col: 4)],
+            linkedGroupID: groupID
+        )
+        let tandemB = Bus(
+            color: .cyan,
+            capacity: 9,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 5), GridCoord(row: 5, col: 5), GridCoord(row: 6, col: 5)],
+            linkedGroupID: groupID
+        )
+        let config = LevelConfig(
+            levelNumber: 158,
+            gridRows: 16,
+            gridCols: 16,
+            holdingBayCount: 5,
+            allowedCapacities: [3, 9],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [leadBus, tandemA, tandemB],
+            circlePassengers: [
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 1),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 2),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 3)
+            ],
+            queues: [[
+                Passenger(color: .amethyst, queueIndex: 0),
+                Passenger(color: .amethyst, queueIndex: 0),
+                Passenger(color: .amethyst, queueIndex: 0)
+            ], []],
+            solutionOrder: [leadBus.id, tandemA.id, tandemB.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 158, animationsEnabled: true, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        #expect(vm.tapBus(leadBus.id) == true)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        #expect(vm.tapBus(tandemA.id) == true)
+
+        for _ in 0..<80 {
+            if vm.status == .won { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        #expect(vm.bus(for: leadBus.id)?.state == .departed)
+        #expect(vm.bus(for: tandemA.id)?.state == .departed)
+        #expect(vm.bus(for: tandemB.id)?.state == .departed)
+        #expect(!vm.isProcessingWave)
+        #expect(vm.status == .won)
+    }
+
     @Test("Color-Keyed Barrier blocks exit lane until a full matching-color bus departs and sets isOpen = true")
     @MainActor
     func testColorKeyedBarrierBlocksAndOpensOnMatchingDeparture() {
