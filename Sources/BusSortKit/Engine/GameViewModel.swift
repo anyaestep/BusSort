@@ -176,6 +176,10 @@ public struct GameSnapshot: Equatable, Sendable {
     public let queues: [[Passenger]]
     public let totalBoardedCount: Int
     public let departureChainCount: Int
+    public let tunnels: [GarageTunnel]
+    public let barriers: [ColorBarrier]
+    public let turboBayIndex: Int?
+    public let turboBayColor: PassengerColor?
 
     public init(
         buses: [Bus],
@@ -183,7 +187,11 @@ public struct GameSnapshot: Equatable, Sendable {
         circlePassengers: [Passenger],
         queues: [[Passenger]],
         totalBoardedCount: Int,
-        departureChainCount: Int = 0
+        departureChainCount: Int = 0,
+        tunnels: [GarageTunnel] = [],
+        barriers: [ColorBarrier] = [],
+        turboBayIndex: Int? = nil,
+        turboBayColor: PassengerColor? = nil
     ) {
         self.buses = buses
         self.holdingBays = holdingBays
@@ -191,6 +199,10 @@ public struct GameSnapshot: Equatable, Sendable {
         self.queues = queues
         self.totalBoardedCount = totalBoardedCount
         self.departureChainCount = departureChainCount
+        self.tunnels = tunnels
+        self.barriers = barriers
+        self.turboBayIndex = turboBayIndex
+        self.turboBayColor = turboBayColor
     }
 }
 
@@ -289,6 +301,11 @@ public final class GameViewModel: ObservableObject {
             for idx in buses.indices {
                 buses[idx].moveDeadline = nil
             }
+            for tIdx in tunnels.indices {
+                for bIdx in tunnels[tIdx].queuedBuses.indices {
+                    tunnels[tIdx].queuedBuses[bIdx].moveDeadline = nil
+                }
+            }
             let targetBayCount = min(LevelConfig.maxExpandableBays, levelConfig.holdingBayCount + 1)
             let didAddBay = holdingBays.count < targetBayCount
             while holdingBays.count < targetBayCount {
@@ -308,6 +325,14 @@ public final class GameViewModel: ObservableObject {
     }
 
     @Published public private(set) var obstacles: [GridCoord] = []
+    @Published public private(set) var tunnels: [GarageTunnel] = []
+    @Published public private(set) var barriers: [ColorBarrier] = []
+    @Published public private(set) var turboBayIndex: Int? = nil
+    @Published public private(set) var turboBayColor: PassengerColor? = nil
+    @Published public private(set) var blockedBarrierID: UUID? = nil
+    @Published public private(set) var blockedLinkedGroupID: UUID? = nil
+    @Published public private(set) var recentlySurfacedBusIDs: Set<UUID> = []
+    @Published public private(set) var recentlySpawnedTunnelIDs: Set<UUID> = []
 
     /// Optional custom capacity filter
     @Published public var customCapacityFilter: Set<Int> = Set(Bus.allValidCapacities) {
@@ -349,6 +374,8 @@ public final class GameViewModel: ObservableObject {
         activeBoardingEvents = []
         activeBusTransits = []
         floatingCoinRewards = []
+        recentlySurfacedBusIDs = []
+        recentlySpawnedTunnelIDs = []
     }
 
     // MARK: - Initialization
@@ -455,7 +482,8 @@ public final class GameViewModel: ObservableObject {
                 }
             }
             let allQueuesEmpty = circlePassengers.isEmpty && queues.allSatisfy { $0.isEmpty }
-            let allBusesDeparted = !normalizedBuses.isEmpty && normalizedBuses.allSatisfy { $0.state == .departed }
+            let allTunnelsEmpty = tunnels.allSatisfy { $0.queuedBuses.isEmpty }
+            let allBusesDeparted = !normalizedBuses.isEmpty && normalizedBuses.allSatisfy { $0.state == .departed } && allTunnelsEmpty
             if allQueuesEmpty && allBusesDeparted {
                 savedCurrentLevel = levelConfig.levelNumber + 1
                 activeSnapshot = nil
@@ -466,6 +494,10 @@ public final class GameViewModel: ObservableObject {
                     seed: currentLevelSeed,
                     buses: normalizedBuses,
                     obstacles: obstacles,
+                    tunnels: tunnels,
+                    barriers: barriers,
+                    turboBayIndex: turboBayIndex,
+                    turboBayColor: turboBayColor,
                     holdingBays: normalizedBays,
                     circlePassengers: circlePassengers,
                     queues: queues,
@@ -522,15 +554,30 @@ public final class GameViewModel: ObservableObject {
         }
         self.buses = restoredBuses
         self.obstacles = active.obstacles ?? []
+        var restoredTunnels = active.tunnels ?? []
+        self.barriers = active.barriers ?? []
         self.holdingBays = restoredBays
         if isZenMode {
             for idx in self.buses.indices {
                 self.buses[idx].moveDeadline = nil
             }
+            for tIdx in restoredTunnels.indices {
+                for bIdx in restoredTunnels[tIdx].queuedBuses.indices {
+                    restoredTunnels[tIdx].queuedBuses[bIdx].moveDeadline = nil
+                }
+            }
             let targetBayCount = min(LevelConfig.maxExpandableBays, active.config.holdingBayCount + 1)
             while self.holdingBays.count < targetBayCount {
                 self.holdingBays.append(nil)
             }
+        }
+        self.tunnels = restoredTunnels
+        if let savedTurboIdx = active.turboBayIndex, savedTurboIdx > 0, savedTurboIdx < self.holdingBays.count {
+            self.turboBayIndex = savedTurboIdx
+            self.turboBayColor = active.turboBayColor
+        } else {
+            self.turboBayIndex = nil
+            self.turboBayColor = nil
         }
         self.circlePassengers = active.circlePassengers
         self.queues = active.queues.count >= 2
@@ -544,6 +591,10 @@ public final class GameViewModel: ObservableObject {
         self.status = .playing
         self.blockedBusID = nil
         self.blockerBusID = nil
+        self.blockedBarrierID = nil
+        self.blockedLinkedGroupID = nil
+        self.recentlySurfacedBusIDs = []
+        self.recentlySpawnedTunnelIDs = []
         self.hintedBusID = nil
         self.expiredBusID = nil
         self.activeBoardingEvents = []
@@ -634,10 +685,16 @@ public final class GameViewModel: ObservableObject {
         self.initialGeneratedLevel = generated
         self.levelConfig = generated.config
         var initialBuses = generated.buses
+        var initialTunnels = generated.tunnels
         let bayCount: Int
         if isZenMode {
             for idx in initialBuses.indices {
                 initialBuses[idx].moveDeadline = nil
+            }
+            for tIdx in initialTunnels.indices {
+                for bIdx in initialTunnels[tIdx].queuedBuses.indices {
+                    initialTunnels[tIdx].queuedBuses[bIdx].moveDeadline = nil
+                }
             }
             bayCount = min(LevelConfig.maxExpandableBays, generated.config.holdingBayCount + 1)
         } else {
@@ -645,6 +702,8 @@ public final class GameViewModel: ObservableObject {
         }
         self.buses = initialBuses
         self.obstacles = generated.obstacles
+        self.tunnels = initialTunnels
+        self.barriers = generated.barriers
         self.holdingBays = Array(repeating: nil, count: bayCount)
 
         var rawQueues = generated.queues.count >= 2
@@ -668,10 +727,22 @@ public final class GameViewModel: ObservableObject {
             self.queues = rawQueues
         }
 
+        if generated.config.levelNumber >= 18 && self.holdingBays.count >= 3 {
+            self.turboBayIndex = self.holdingBays.count >= 4 ? 2 : 1
+            self.turboBayColor = nextTurboBayColor(excluding: nil)
+        } else {
+            self.turboBayIndex = nil
+            self.turboBayColor = nil
+        }
+
         self.solutionOrder = generated.solutionOrder
         self.status = .playing
         self.blockedBusID = nil
         self.blockerBusID = nil
+        self.blockedBarrierID = nil
+        self.blockedLinkedGroupID = nil
+        self.recentlySurfacedBusIDs = []
+        self.recentlySpawnedTunnelIDs = []
         self.hintedBusID = nil
         self.expiredBusID = nil
         self.activeBoardingEvents = []
@@ -772,7 +843,7 @@ public final class GameViewModel: ObservableObject {
     }
 
     public var remainingBusesInLotCount: Int {
-        buses.filter { $0.state == .inLot }.count
+        buses.filter { $0.state == .inLot }.count + tunnels.reduce(0) { $0 + $1.queuedBuses.count }
     }
 
     public func bus(for id: UUID) -> Bus? {
@@ -784,22 +855,73 @@ public final class GameViewModel: ObservableObject {
         return count > 0 || coins >= booster.coinCost
     }
 
-    /// Checks whether a bus in the parking lot has a clear straight-line path to exit.
-    public func checkExitPath(for bus: Bus) -> (canExit: Bool, blocker: Bus?) {
-        guard bus.state == .inLot else { return (false, nil) }
+    /// Returns the first closed Color-Keyed Barrier along `bus`'s straight-line exit path before hitting
+    /// any surface bus, obstacle, tunnel, or grid edge.
+    public func blockingBarrier(for bus: Bus) -> ColorBarrier? {
+        blockingBarrier(for: bus, ignoringBusIDs: [])
+    }
+
+    private func blockingBarrier(for bus: Bus, ignoringBusIDs: Set<UUID>) -> ColorBarrier? {
+        guard bus.state == .inLot, bus.layer == 0 else { return nil }
 
         var cellOwner: [GridCoord: Bus] = [:]
-        for other in buses where other.state == .inLot && other.id != bus.id {
+        for other in buses where other.state == .inLot && other.layer == 0 && other.id != bus.id && !ignoringBusIDs.contains(other.id) {
             for cell in other.cells {
                 cellOwner[cell] = other
             }
         }
         let obstacleSet = Set(obstacles)
+        let tunnelSet = Set(tunnels.map(\.coord))
+        var closedBarrierByCoord: [GridCoord: ColorBarrier] = [:]
+        for barrier in barriers where !barrier.isOpen {
+            closedBarrierByCoord[barrier.coord] = barrier
+        }
 
         var cursor = bus.headCell.step(bus.direction)
         while cursor.row >= 0 && cursor.row < levelConfig.gridRows &&
               cursor.col >= 0 && cursor.col < levelConfig.gridCols {
-            if obstacleSet.contains(cursor) {
+            if let barrier = closedBarrierByCoord[cursor] {
+                return barrier
+            }
+            if obstacleSet.contains(cursor) || tunnelSet.contains(cursor) || cellOwner[cursor] != nil {
+                return nil
+            }
+            cursor = cursor.step(bus.direction)
+        }
+
+        return nil
+    }
+
+    /// Checks whether a bus in the parking lot has a clear straight-line path to exit.
+    public func checkExitPath(for bus: Bus) -> (canExit: Bool, blocker: Bus?) {
+        checkExitPath(for: bus, ignoringBusIDs: [])
+    }
+
+    private func checkExitPath(for bus: Bus, ignoringBusIDs: Set<UUID>) -> (canExit: Bool, blocker: Bus?) {
+        guard bus.state == .inLot else { return (false, nil) }
+        if bus.layer > 0 {
+            let targetCells = Set(bus.cells)
+            let coveringBus = buses.first { other in
+                other.state == .inLot && other.layer == 0 && other.id != bus.id &&
+                other.cells.contains { targetCells.contains($0) }
+            }
+            return (false, coveringBus)
+        }
+
+        var cellOwner: [GridCoord: Bus] = [:]
+        for other in buses where other.state == .inLot && other.layer == 0 && other.id != bus.id && !ignoringBusIDs.contains(other.id) {
+            for cell in other.cells {
+                cellOwner[cell] = other
+            }
+        }
+        let obstacleSet = Set(obstacles)
+        let tunnelSet = Set(tunnels.map(\.coord))
+        let closedBarrierSet = Set(barriers.filter { !$0.isOpen }.map(\.coord))
+
+        var cursor = bus.headCell.step(bus.direction)
+        while cursor.row >= 0 && cursor.row < levelConfig.gridRows &&
+              cursor.col >= 0 && cursor.col < levelConfig.gridCols {
+            if obstacleSet.contains(cursor) || tunnelSet.contains(cursor) || closedBarrierSet.contains(cursor) {
                 return (false, nil)
             }
             if let blockingBus = cellOwner[cursor] {
@@ -825,6 +947,136 @@ public final class GameViewModel: ObservableObject {
         let targetBus = buses[busIdx]
         let wasVIPMode = isVIPAirliftModeActive
 
+        // Underground deck check: underground buses cannot be dispatched (even in VIP mode) until uncovered!
+        if targetBus.layer > 0 {
+            let targetCells = Set(targetBus.cells)
+            let coveringBus = buses.first { other in
+                other.state == .inLot && other.layer == 0 && other.id != targetBus.id &&
+                other.cells.contains { targetCells.contains($0) }
+            }
+            showBanner("Underground bus — clear surface buses above first!")
+            triggerBlockedFeedback(busID: targetBus.id, blockerID: coveringBus?.id)
+            return false
+        }
+
+        // Linked Tandem Pair dispatch (normal mode only; VIP Airlift breaks the link and airlifts just the tapped bus)
+        if !wasVIPMode,
+           let groupID = targetBus.linkedGroupID,
+           let partnerIdx = buses.firstIndex(where: {
+               $0.state == .inLot && $0.layer == 0 && $0.id != targetBus.id && $0.linkedGroupID == groupID
+           }) {
+            let partnerBus = buses[partnerIdx]
+
+            if targetBus.isLocked || partnerBus.isLocked {
+                let remaining = max(targetBus.lockRemaining, partnerBus.lockRemaining)
+                showBanner("🔒 Locked! Dispatch \(remaining) more bus\(remaining == 1 ? "" : "es") first.")
+                flashBlockedLinkedGroup(groupID)
+                triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                return false
+            }
+
+            let pairIDs: Set<UUID> = [targetBus.id, partnerBus.id]
+            let targetPath = checkExitPath(for: targetBus, ignoringBusIDs: pairIDs)
+            let partnerPath = checkExitPath(for: partnerBus, ignoringBusIDs: pairIDs)
+            if !targetPath.canExit || !partnerPath.canExit {
+                if let barrier = blockingBarrier(for: targetBus, ignoringBusIDs: pairIDs)
+                    ?? blockingBarrier(for: partnerBus, ignoringBusIDs: pairIDs) {
+                    flashBlockedBarrier(barrier.id)
+                }
+                flashBlockedLinkedGroup(groupID)
+                showBanner("Clear BOTH exit paths for Tandem Pair!")
+                triggerBlockedFeedback(
+                    busID: targetBus.id,
+                    blockerID: targetPath.blocker?.id ?? partnerPath.blocker?.id
+                )
+                return false
+            }
+
+            let emptyRegularBays = (1..<holdingBays.count).filter { holdingBays[$0] == nil }
+            guard emptyRegularBays.count >= 2 else {
+                flashBlockedLinkedGroup(groupID)
+                showBanner("Tandem Pair needs 2 open bays!")
+                triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                return false
+            }
+
+            let bay0 = emptyRegularBays[0]
+            let bay1 = emptyRegularBays[1]
+
+            saveUndoSnapshot()
+            hintedBusID = nil
+            blockedBusID = nil
+            blockerBusID = nil
+            blockedBarrierID = nil
+            blockedLinkedGroupID = nil
+            expiredBusID = nil
+
+            let vacatedCells = targetBus.cells + partnerBus.cells
+            let dispatches: [(idx: Int, bus: Bus, bay: Int, tickVIP: Bool)] = [
+                (busIdx, targetBus, bay0, true),
+                (partnerIdx, partnerBus, bay1, false)
+            ]
+            for item in dispatches {
+                buses[item.idx].linkedGroupID = nil
+                buses[item.idx].isMystery = false
+                buses[item.idx].lockRemaining = 0
+                buses[item.idx].moveDeadline = nil
+                holdingBays[item.bay] = item.bus.id
+                buses[item.idx].state = animationsEnabled ? .drivingToBay(bayIndex: item.bay) : .inBay(bayIndex: item.bay)
+            }
+
+            decrementLocksInLot()
+            let expiredID = isZenMode ? nil : decrementMoveDeadlinesInLot()
+            promoteUncoveredUndergroundBuses()
+            spawnReadyTunnelBuses()
+            revealEligibleMysteryBuses(vacatedCells: vacatedCells)
+            if animationsEnabled {
+                TactileFeedbackEngine.shared.playBusTap()
+            }
+            if let expiredID {
+                cancelAllInFlightTasks()
+                for idx in buses.indices {
+                    if case .drivingToBay(let bayIdx) = buses[idx].state {
+                        buses[idx].state = .inBay(bayIndex: bayIdx)
+                    }
+                }
+                buses[busIdx].state = .inBay(bayIndex: bay0)
+                buses[partnerIdx].state = .inBay(bayIndex: bay1)
+                expiredBusID = expiredID
+                if animationsEnabled {
+                    TactileFeedbackEngine.shared.playLevelLose()
+                }
+                status = .lost(
+                    reason: .countdownExpired,
+                    message: "⏱ A rush-hour countdown bus hit 0! Dispatch countdown buses before their timer expires."
+                )
+                saveProgress()
+                return true
+            }
+
+            if let minDeadline = buses.filter({ $0.state == .inLot }).compactMap(\.moveDeadline).min(),
+               minDeadline > 0 && minDeadline <= 3 {
+                showBanner("⏱ Hurry! Countdown bus has \(minDeadline) move\(minDeadline == 1 ? "" : "s") left!")
+            }
+
+            if !animationsEnabled {
+                applyTurboBayBonusIfEligible(for: buses[busIdx], inBay: bay0)
+                applyTurboBayBonusIfEligible(for: buses[partnerIdx], inBay: bay1)
+            }
+
+            saveProgress()
+
+            if animationsEnabled {
+                for item in dispatches {
+                    scheduleBusTransit(for: item.bus, toBay: item.bay, isVIP: false, tickVIPRider: item.tickVIP)
+                }
+            } else {
+                resolveAllBoardingWavesSynchronously(decrementVIPRidersAfterTurn: true)
+            }
+
+            return true
+        }
+
         if !wasVIPMode {
             if targetBus.isLocked {
                 showBanner("🔒 Locked! Dispatch \(targetBus.lockRemaining) more bus\(targetBus.lockRemaining == 1 ? "" : "es") first.")
@@ -834,6 +1086,12 @@ public final class GameViewModel: ObservableObject {
 
             let pathCheck = checkExitPath(for: targetBus)
             if !pathCheck.canExit {
+                if let barrier = blockingBarrier(for: targetBus) {
+                    flashBlockedBarrier(barrier.id)
+                    showBanner("Depart a full \(barrier.color.rawValue) bus to open gate!")
+                    triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                    return false
+                }
                 if pathCheck.blocker == nil {
                     showBanner("🌿 Path blocked by planter!")
                 } else {
@@ -876,9 +1134,18 @@ public final class GameViewModel: ObservableObject {
         hintedBusID = nil
         blockedBusID = nil
         blockerBusID = nil
+        blockedBarrierID = nil
+        blockedLinkedGroupID = nil
         expiredBusID = nil
 
         let vacatedCells = targetBus.cells
+
+        // If airlifting (or dispatching an orphaned) linked bus, break the link across the pair
+        if let groupID = targetBus.linkedGroupID {
+            for idx in buses.indices where buses[idx].linkedGroupID == groupID {
+                buses[idx].linkedGroupID = nil
+            }
+        }
 
         buses[busIdx].isMystery = false
         buses[busIdx].lockRemaining = 0
@@ -893,6 +1160,8 @@ public final class GameViewModel: ObservableObject {
 
         decrementLocksInLot()
         let expiredID = isZenMode ? nil : decrementMoveDeadlinesInLot()
+        promoteUncoveredUndergroundBuses()
+        spawnReadyTunnelBuses()
         revealEligibleMysteryBuses(vacatedCells: vacatedCells)
         if animationsEnabled {
             TactileFeedbackEngine.shared.playBusTap()
@@ -924,45 +1193,208 @@ public final class GameViewModel: ObservableObject {
             showBanner("⏱ Hurry! Countdown bus has \(minDeadline) move\(minDeadline == 1 ? "" : "s") left!")
         }
 
+        if !animationsEnabled {
+            applyTurboBayBonusIfEligible(for: buses[busIdx], inBay: freeBayIndex)
+        }
+
         saveProgress()
 
         if animationsEnabled {
-            let transitDuration = wasVIPMode ? 0.42 : 0.38
-            let transit = ActiveBusTransit(
-                busID: targetBus.id,
-                color: targetBus.color,
-                secondaryColor: targetBus.secondaryColor,
-                capacity: targetBus.capacity,
-                direction: targetBus.direction,
-                cells: targetBus.cells,
-                targetBayIndex: freeBayIndex,
-                isVIP: wasVIPMode,
-                isWildcard: targetBus.isUnassignedWildcard,
-                duration: transitDuration
-            )
-            activeBusTransits.append(transit)
-            let gen = sessionGenerationID
-            let transitBusID = targetBus.id
-            transitTasks[transitBusID]?.cancel()
-            transitTasks[transitBusID] = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(transitDuration * 1_000_000_000))
-                guard let self, !Task.isCancelled, self.sessionGenerationID == gen else { return }
-                self.transitTasks.removeValue(forKey: transitBusID)
-                self.activeBusTransits.removeAll { $0.id == transit.id }
-                if let idx = self.buses.firstIndex(where: { $0.id == transitBusID }),
-                   case .drivingToBay(let bayIdx) = self.buses[idx].state {
-                    self.buses[idx].state = .inBay(bayIndex: bayIdx)
-                }
-                guard self.status == .playing else { return }
-                self.pendingVIPRiderTicks += 1
-                self.saveProgress()
-                self.scheduleBoardingWaves()
-            }
+            scheduleBusTransit(for: targetBus, toBay: freeBayIndex, isVIP: wasVIPMode, tickVIPRider: true)
         } else {
             resolveAllBoardingWavesSynchronously(decrementVIPRidersAfterTurn: true)
         }
 
         return true
+    }
+
+    private func scheduleBusTransit(for bus: Bus, toBay bayIndex: Int, isVIP: Bool, tickVIPRider: Bool) {
+        let transitDuration = isVIP ? 0.42 : 0.38
+        let transit = ActiveBusTransit(
+            busID: bus.id,
+            color: bus.color,
+            secondaryColor: bus.secondaryColor,
+            capacity: bus.capacity,
+            direction: bus.direction,
+            cells: bus.cells,
+            targetBayIndex: bayIndex,
+            isVIP: isVIP,
+            isWildcard: bus.isUnassignedWildcard,
+            duration: transitDuration
+        )
+        activeBusTransits.append(transit)
+        let gen = sessionGenerationID
+        let transitBusID = bus.id
+        transitTasks[transitBusID]?.cancel()
+        transitTasks[transitBusID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(transitDuration * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.sessionGenerationID == gen else { return }
+            self.transitTasks.removeValue(forKey: transitBusID)
+            self.activeBusTransits.removeAll { $0.id == transit.id }
+            if let idx = self.buses.firstIndex(where: { $0.id == transitBusID }),
+               case .drivingToBay(let bayIdx) = self.buses[idx].state {
+                self.buses[idx].state = .inBay(bayIndex: bayIdx)
+                self.applyTurboBayBonusIfEligible(for: self.buses[idx], inBay: bayIdx)
+            }
+            guard self.status == .playing else { return }
+            if tickVIPRider {
+                self.pendingVIPRiderTicks += 1
+            }
+            self.saveProgress()
+            self.scheduleBoardingWaves()
+        }
+    }
+
+    /// Promotes any underground `.inLot` bus (`layer > 0`) to the surface (`layer = 0`) once no surface `.inLot`
+    /// bus overlaps any of its cells.
+    private func promoteUncoveredUndergroundBuses() {
+        let surfaceOccupiedCells = Set(
+            buses.filter { $0.state == .inLot && $0.layer == 0 }.flatMap(\.cells)
+        )
+        var surfacedIDs: Set<UUID> = []
+        for idx in buses.indices where buses[idx].state == .inLot && buses[idx].layer > 0 {
+            if !buses[idx].cells.contains(where: { surfaceOccupiedCells.contains($0) }) {
+                buses[idx].layer = 0
+                surfacedIDs.insert(buses[idx].id)
+            }
+        }
+        guard !surfacedIDs.isEmpty else { return }
+        recentlySurfacedBusIDs.formUnion(surfacedIDs)
+        if animationsEnabled {
+            TactileFeedbackEngine.shared.playBusTap()
+            let gen = sessionGenerationID
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard let self, !Task.isCancelled, self.sessionGenerationID == gen else { return }
+                self.recentlySurfacedBusIDs.subtract(surfacedIDs)
+            }
+        }
+    }
+
+    /// Spawns the next queued bus from any Garage Tunnel whose target spawn cells are clear of surface buses.
+    private func spawnReadyTunnelBuses() {
+        var surfaceOccupiedCells = Set(
+            buses.filter { $0.state == .inLot && $0.layer == 0 }.flatMap(\.cells)
+        )
+        var spawnedTunnelIDs: Set<UUID> = []
+        for tIdx in tunnels.indices where !tunnels[tIdx].queuedBuses.isEmpty {
+            var nextBus = tunnels[tIdx].queuedBuses[0]
+            if !nextBus.cells.contains(where: { surfaceOccupiedCells.contains($0) }) {
+                tunnels[tIdx].queuedBuses.removeFirst()
+                nextBus.state = .inLot
+                nextBus.layer = 0
+                buses.append(nextBus)
+                surfaceOccupiedCells.formUnion(nextBus.cells)
+                spawnedTunnelIDs.insert(tunnels[tIdx].id)
+            }
+        }
+        guard !spawnedTunnelIDs.isEmpty else { return }
+        recentlySpawnedTunnelIDs.formUnion(spawnedTunnelIDs)
+        revealEligibleMysteryBuses(vacatedCells: [])
+        if animationsEnabled {
+            let gen = sessionGenerationID
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard let self, !Task.isCancelled, self.sessionGenerationID == gen else { return }
+                self.recentlySpawnedTunnelIDs.subtract(spawnedTunnelIDs)
+            }
+        }
+    }
+
+    /// Selects the next Turbo Dock Bay color from reachable circle passengers or remaining `.inLot` buses,
+    /// preferring a color distinct from `previous`.
+    private func nextTurboBayColor(excluding previous: PassengerColor?) -> PassengerColor? {
+        var orderedCandidates: [PassengerColor] = []
+        func appendUnique(_ color: PassengerColor) {
+            if !orderedCandidates.contains(color) {
+                orderedCandidates.append(color)
+            }
+        }
+
+        if !circlePassengers.isEmpty {
+            let sortedCircle = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
+            let reachable = levelConfig.hasStrictBoardingGate
+                ? Array(sortedCircle.prefix(levelConfig.boardingGateWindow))
+                : sortedCircle
+            for p in reachable { appendUnique(p.color) }
+            for p in sortedCircle { appendUnique(p.color) }
+        }
+        for line in queues {
+            for p in line { appendUnique(p.color) }
+        }
+        for bus in buses where bus.state == .inLot {
+            appendUnique(bus.color)
+            if let sec = bus.secondaryColor { appendUnique(sec) }
+        }
+        for tunnel in tunnels {
+            for bus in tunnel.queuedBuses {
+                appendUnique(bus.color)
+                if let sec = bus.secondaryColor { appendUnique(sec) }
+            }
+        }
+
+        if let previous, let distinct = orderedCandidates.first(where: { $0 != previous }) {
+            return distinct
+        }
+        return orderedCandidates.first
+    }
+
+    /// Awards the Color-Bonus Turbo Dock Bay reward when a matching bus parks in `turboBayIndex`.
+    private func applyTurboBayBonusIfEligible(for bus: Bus, inBay bayIndex: Int) {
+        guard let targetBay = turboBayIndex, bayIndex == targetBay,
+              let tColor = turboBayColor,
+              bus.acceptsColor(tColor) else {
+            return
+        }
+        coins += 25
+        feverProgress = min(1.0, feverProgress + 0.35)
+        if feverProgress >= 1.0 && !isFeverMode {
+            isFeverMode = true
+        }
+        emitFloatingCoinReward(
+            FloatingCoinReward(
+                amount: 25,
+                bayIndex: bayIndex,
+                label: "⚡ TURBO",
+                isFever: true
+            )
+        )
+        showBanner("⚡ TURBO BAY MATCH! +25 Coins & +35% Fever!")
+        turboBayColor = nextTurboBayColor(excluding: tColor)
+    }
+
+    private func flashBlockedBarrier(_ barrierID: UUID) {
+        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
+            blockedBarrierID = barrierID
+        }
+        guard animationsEnabled else { return }
+        let gen = sessionGenerationID
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard let self, !Task.isCancelled, self.sessionGenerationID == gen else { return }
+            if self.blockedBarrierID == barrierID {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    self.blockedBarrierID = nil
+                }
+            }
+        }
+    }
+
+    private func flashBlockedLinkedGroup(_ groupID: UUID) {
+        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
+            blockedLinkedGroupID = groupID
+        }
+        guard animationsEnabled else { return }
+        let gen = sessionGenerationID
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !Task.isCancelled, self.sessionGenerationID == gen else { return }
+            if self.blockedLinkedGroupID == groupID {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    self.blockedLinkedGroupID = nil
+                }
+            }
+        }
     }
 
     // MARK: - Bus Traffic Fever Modifiers
@@ -1451,6 +1883,7 @@ public final class GameViewModel: ObservableObject {
                 if bayIdx >= 0 && bayIdx < holdingBays.count && holdingBays[bayIdx] == buses[idx].id {
                     holdingBays[bayIdx] = nil
                 }
+                openBarriersMatching(bus: buses[idx])
             case .departing(let bayIdx):
                 buses[idx].state = .departed
                 departedBusCount += 1
@@ -1473,6 +1906,7 @@ public final class GameViewModel: ObservableObject {
                 if bayIdx >= 0 && bayIdx < holdingBays.count && holdingBays[bayIdx] == buses[idx].id {
                     holdingBays[bayIdx] = nil
                 }
+                openBarriersMatching(bus: buses[idx])
             default:
                 break
             }
@@ -1480,12 +1914,31 @@ public final class GameViewModel: ObservableObject {
         return departedNow
     }
 
+    /// Opens all closed Color-Keyed Barriers matching `bus.color` (or `bus.secondaryColor`) when a bus departs.
+    private func openBarriersMatching(bus: Bus) {
+        var matchedColors: Set<PassengerColor> = [bus.color]
+        if let sec = bus.secondaryColor {
+            matchedColors.insert(sec)
+        }
+        var openedColors: [PassengerColor] = []
+        for bIdx in barriers.indices where !barriers[bIdx].isOpen && matchedColors.contains(barriers[bIdx].color) {
+            barriers[bIdx].isOpen = true
+            if !openedColors.contains(barriers[bIdx].color) {
+                openedColors.append(barriers[bIdx].color)
+            }
+        }
+        if let firstColor = openedColors.first {
+            showBanner("🔑 \(firstColor.rawValue) Gate Opened!")
+            revealEligibleMysteryBuses(vacatedCells: [])
+        }
+    }
+
     /// Evaluates whether the player has won the level or jammed all holding bays.
     private func evaluateWinOrLossState() {
         guard status == .playing else { return }
 
         let allQueuesEmpty = circlePassengers.isEmpty && queues.allSatisfy { $0.isEmpty }
-        let allBusesDeparted = buses.allSatisfy { $0.state == .departed }
+        let allBusesDeparted = buses.allSatisfy { $0.state == .departed } && tunnels.allSatisfy { $0.queuedBuses.isEmpty }
 
         if allQueuesEmpty && allBusesDeparted {
             if !levelWinRewardClaimed {
@@ -1742,7 +2195,11 @@ public final class GameViewModel: ObservableObject {
             circlePassengers: circlePassengers,
             queues: queues,
             totalBoardedCount: totalBoardedPassengers,
-            departureChainCount: departureChainCount
+            departureChainCount: departureChainCount,
+            tunnels: tunnels,
+            barriers: barriers,
+            turboBayIndex: turboBayIndex,
+            turboBayColor: turboBayColor
         )
         undoStack.append(snapshot)
     }
@@ -1765,10 +2222,18 @@ public final class GameViewModel: ObservableObject {
             self.queues = last.queues
             self.totalBoardedPassengers = last.totalBoardedCount
             self.departureChainCount = last.departureChainCount
+            self.tunnels = last.tunnels
+            self.barriers = last.barriers
+            self.turboBayIndex = last.turboBayIndex
+            self.turboBayColor = last.turboBayColor
             self.isFeverMode = last.departureChainCount >= 2
             self.status = .playing
             self.blockedBusID = nil
             self.blockerBusID = nil
+            self.blockedBarrierID = nil
+            self.blockedLinkedGroupID = nil
+            self.recentlySurfacedBusIDs = []
+            self.recentlySpawnedTunnelIDs = []
             self.hintedBusID = nil
             self.expiredBusID = nil
         }
@@ -1815,9 +2280,22 @@ public final class GameViewModel: ObservableObject {
     public func requestHint() {
         guard status == .playing else { return }
 
-        let unblockedBuses = buses.filter {
-            $0.state == .inLot && !$0.isLocked && checkExitPath(for: $0).canExit
+        let emptyRegularBayCount = (1..<holdingBays.count).filter { holdingBays[$0] == nil }.count
+        func isHintable(_ b: Bus) -> Bool {
+            guard b.state == .inLot, b.layer == 0, !b.isLocked else { return false }
+            if let groupID = b.linkedGroupID,
+               let partner = buses.first(where: {
+                   $0.state == .inLot && $0.layer == 0 && $0.id != b.id && $0.linkedGroupID == groupID
+               }) {
+                guard !partner.isLocked, emptyRegularBayCount >= 2 else { return false }
+                let pairIDs: Set<UUID> = [b.id, partner.id]
+                return checkExitPath(for: b, ignoringBusIDs: pairIDs).canExit &&
+                       checkExitPath(for: partner, ignoringBusIDs: pairIDs).canExit
+            }
+            return checkExitPath(for: b).canExit
         }
+
+        let unblockedBuses = buses.filter(isHintable)
         guard !unblockedBuses.isEmpty else { return }
 
         // 1. Prioritize urgent unblocked countdown buses so players don't time out
@@ -1843,14 +2321,14 @@ public final class GameViewModel: ObservableObject {
         }
 
         let targetID: UUID? = solutionOrder.first(where: { id in
-            guard let b = bus(for: id), b.state == .inLot, !b.isLocked else { return false }
-            return checkExitPath(for: b).canExit && (reachableColors.isEmpty || !Set(b.activeAcceptedColors).isDisjoint(with: reachableColors))
+            guard let b = bus(for: id), isHintable(b) else { return false }
+            return reachableColors.isEmpty || !Set(b.activeAcceptedColors).isDisjoint(with: reachableColors)
         }) ?? unblockedBuses.first(where: { b in
             reachableColors.isEmpty || !Set(b.activeAcceptedColors).isDisjoint(with: reachableColors)
         })?.id
            ?? solutionOrder.first(where: { id in
-            guard let b = bus(for: id), b.state == .inLot, !b.isLocked else { return false }
-            return checkExitPath(for: b).canExit
+            guard let b = bus(for: id), isHintable(b) else { return false }
+            return true
         })
            ?? unblockedBuses.first?.id
 

@@ -398,6 +398,10 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
     public var isWildcard: Bool
     /// Tracks whether a wildcard bus has already locked onto its adopted color.
     public var hasAdoptedWildcardColor: Bool
+    /// Deck layer (`0` = surface playable bus, `1` = underground bus that rises once all overlapping surface buses leave).
+    public var layer: Int
+    /// Optional coupling group ID for Linked Tandem Pairs (Levels 45+): tapping either bus dispatches both together.
+    public var linkedGroupID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -413,7 +417,9 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         secondaryBoardedCount: Int = 0,
         moveDeadline: Int? = nil,
         isWildcard: Bool = false,
-        hasAdoptedWildcardColor: Bool = false
+        hasAdoptedWildcardColor: Bool = false,
+        layer: Int = 0,
+        linkedGroupID: UUID? = nil
     ) {
         self.id = id
         self.color = color
@@ -430,12 +436,15 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         self.moveDeadline = moveDeadline
         self.isWildcard = isWildcard
         self.hasAdoptedWildcardColor = hasAdoptedWildcardColor
+        self.layer = max(0, layer)
+        self.linkedGroupID = linkedGroupID
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, color, capacity, boardedCount, direction, cells, state, isMystery, lockRemaining
         case secondaryColor, secondaryBoardedCount, moveDeadline
         case isWildcard, hasAdoptedWildcardColor
+        case layer, linkedGroupID
     }
 
     public init(from decoder: Decoder) throws {
@@ -455,6 +464,8 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         self.moveDeadline = try c.decodeIfPresent(Int.self, forKey: .moveDeadline)
         self.isWildcard = try c.decodeIfPresent(Bool.self, forKey: .isWildcard) ?? false
         self.hasAdoptedWildcardColor = try c.decodeIfPresent(Bool.self, forKey: .hasAdoptedWildcardColor) ?? false
+        self.layer = max(0, try c.decodeIfPresent(Int.self, forKey: .layer) ?? 0)
+        self.linkedGroupID = try c.decodeIfPresent(UUID.self, forKey: .linkedGroupID)
         let rawBoarded = max(0, try c.decode(Int.self, forKey: .boardedCount))
         let rawSecBoarded = max(0, try c.decodeIfPresent(Int.self, forKey: .secondaryBoardedCount) ?? 0)
         self.boardedCount = min(rawBoarded, normCap)
@@ -1326,11 +1337,56 @@ public struct LevelConfig: Equatable, Codable, Sendable {
     }
 }
 
+/// A 1-cell Garage Tunnel spawner on the parking lot (Levels 28+):
+/// Whenever the spawn cells immediately in front of `coord` along `direction` clear,
+/// the next bus in `queuedBuses` rolls out onto the lot!
+public struct GarageTunnel: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    public let coord: GridCoord
+    public let direction: GridDirection
+    public var queuedBuses: [Bus]
+
+    public init(
+        id: UUID = UUID(),
+        coord: GridCoord,
+        direction: GridDirection,
+        queuedBuses: [Bus]
+    ) {
+        self.id = id
+        self.coord = coord
+        self.direction = direction
+        self.queuedBuses = queuedBuses
+    }
+}
+
+/// A 1-cell Color-Keyed Barrier gate on the parking lot (Levels 22+):
+/// Blocks exit rays until any full bus of `color` departs from the holding dock, then drops open!
+public struct ColorBarrier: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    public let coord: GridCoord
+    public let color: PassengerColor
+    public var isOpen: Bool
+
+    public init(
+        id: UUID = UUID(),
+        coord: GridCoord,
+        color: PassengerColor,
+        isOpen: Bool = false
+    ) {
+        self.id = id
+        self.coord = coord
+        self.color = color
+        self.isOpen = isOpen
+    }
+}
+
 /// Complete generated level layout ready for gameplay.
 public struct GeneratedLevel: Equatable, Codable, Sendable {
     public let config: LevelConfig
     public var buses: [Bus]
     public var obstacles: [GridCoord]
+    public var tunnels: [GarageTunnel]
+    public var barriers: [ColorBarrier]
     public var circlePassengers: [Passenger]
     public var queues: [[Passenger]]
     public let solutionOrder: [UUID]
@@ -1339,6 +1395,8 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         config: LevelConfig,
         buses: [Bus],
         obstacles: [GridCoord] = [],
+        tunnels: [GarageTunnel] = [],
+        barriers: [ColorBarrier] = [],
         circlePassengers: [Passenger] = [],
         queues: [[Passenger]],
         solutionOrder: [UUID]
@@ -1346,9 +1404,27 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         self.config = config
         self.buses = buses
         self.obstacles = obstacles
+        self.tunnels = tunnels
+        self.barriers = barriers
         self.circlePassengers = circlePassengers
         self.queues = queues
         self.solutionOrder = solutionOrder
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case config, buses, obstacles, tunnels, barriers, circlePassengers, queues, solutionOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.config = try c.decode(LevelConfig.self, forKey: .config)
+        self.buses = try c.decode([Bus].self, forKey: .buses)
+        self.obstacles = try c.decodeIfPresent([GridCoord].self, forKey: .obstacles) ?? []
+        self.tunnels = try c.decodeIfPresent([GarageTunnel].self, forKey: .tunnels) ?? []
+        self.barriers = try c.decodeIfPresent([ColorBarrier].self, forKey: .barriers) ?? []
+        self.circlePassengers = try c.decodeIfPresent([Passenger].self, forKey: .circlePassengers) ?? []
+        self.queues = try c.decode([[Passenger]].self, forKey: .queues)
+        self.solutionOrder = try c.decode([UUID].self, forKey: .solutionOrder)
     }
 }
 
@@ -1358,6 +1434,10 @@ public struct SavedActiveLevelState: Equatable, Codable, Sendable {
     public let seed: UInt64
     public let buses: [Bus]
     public let obstacles: [GridCoord]?
+    public let tunnels: [GarageTunnel]?
+    public let barriers: [ColorBarrier]?
+    public let turboBayIndex: Int?
+    public let turboBayColor: PassengerColor?
     public let holdingBays: [UUID?]
     public let circlePassengers: [Passenger]
     public let queues: [[Passenger]]
@@ -1374,6 +1454,10 @@ public struct SavedActiveLevelState: Equatable, Codable, Sendable {
         seed: UInt64,
         buses: [Bus],
         obstacles: [GridCoord]? = [],
+        tunnels: [GarageTunnel]? = [],
+        barriers: [ColorBarrier]? = [],
+        turboBayIndex: Int? = nil,
+        turboBayColor: PassengerColor? = nil,
         holdingBays: [UUID?],
         circlePassengers: [Passenger],
         queues: [[Passenger]],
@@ -1388,6 +1472,10 @@ public struct SavedActiveLevelState: Equatable, Codable, Sendable {
         self.seed = seed
         self.buses = buses
         self.obstacles = obstacles
+        self.tunnels = tunnels
+        self.barriers = barriers
+        self.turboBayIndex = turboBayIndex
+        self.turboBayColor = turboBayColor
         self.holdingBays = holdingBays
         self.circlePassengers = circlePassengers
         self.queues = queues

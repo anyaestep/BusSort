@@ -31,14 +31,57 @@ public struct ParkingLotGridView: View {
                 // 1. Perimeter Ring Road + Architectural Silhouette Pad (strictly hugging this level's buses)
                 LotArchitecturalPadView(
                     allBuses: viewModel.buses,
+                    extraCoords: viewModel.obstacles + viewModel.tunnels.map(\.coord) + viewModel.barriers.map(\.coord),
                     rows: rows,
                     cols: cols,
                     cellSize: cellSize
                 )
                 .frame(width: gridWidth, height: gridHeight)
 
-                // 2. Static Curb/Planter Obstacles (Levels 10+: narrow exit gates & corridors) + 4-Direction Vehicles
+                // 2. Layered Parking Lot: Underground Deck -> Curbs/Barriers/Tunnels -> Surface Buses -> Linked Tandem Bridges
                 ZStack(alignment: .topLeading) {
+                    let activeStyle = viewModel.busVisualStyle
+                    let inLotBuses = viewModel.buses
+                        .filter { $0.state == .inLot }
+                        .sorted { lhs, rhs in
+                            if lhs.layer != rhs.layer {
+                                return lhs.layer > rhs.layer
+                            }
+                            if lhs.gridBounds.maxRow != rhs.gridBounds.maxRow {
+                                return lhs.gridBounds.maxRow < rhs.gridBounds.maxRow
+                            }
+                            return lhs.gridBounds.minCol < rhs.gridBounds.minCol
+                        }
+
+                    // Layer 1a: Recessed lavender-limestone bay wells under Underground buses (`bus.layer > 0`)
+                    ForEach(inLotBuses.filter { $0.layer > 0 }) { bus in
+                        let bounds = bus.gridBounds
+                        let spanCols = CGFloat(bounds.maxCol - bounds.minCol + 1)
+                        let spanRows = CGFloat(bounds.maxRow - bounds.minRow + 1)
+                        let isHorizontal = bus.direction.isHorizontal
+                        let gap: CGFloat = 2.6
+                        let busThickness = HoldingBaysView.gridBusWidth(for: cellSize)
+                        let cellSpan = isHorizontal ? spanCols : spanRows
+                        let busLength = max(busThickness * 1.4, cellSpan * cellSize - gap)
+                        let frameW = (isHorizontal ? busLength : busThickness) + 3.0
+                        let frameH = (isHorizontal ? busThickness : busLength) + 3.0
+                        let centerX = (CGFloat(bounds.minCol) + spanCols * 0.5) * cellSize
+                        let centerY = (CGFloat(bounds.minRow) + spanRows * 0.5) * cellSize
+
+                        RoundedRectangle(cornerRadius: max(5.0, busThickness * 0.36), style: .continuous)
+                            .fill(Color(red: 0.72, green: 0.76, blue: 0.84).opacity(0.58))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: max(5.0, busThickness * 0.36), style: .continuous)
+                                    .strokeBorder(Color(red: 0.48, green: 0.54, blue: 0.66).opacity(0.42), lineWidth: 1.0)
+                            )
+                            .frame(width: frameW, height: frameH)
+                            .position(x: centerX, y: centerY)
+                            .allowsHitTesting(false)
+                            .zIndex(0.20 + Double(bounds.maxRow) * 0.005)
+                            .transition(.opacity)
+                    }
+
+                    // Layer 2a: Static Curb/Planter Obstacles (Levels 10+: narrow exit gates & corridors)
                     ForEach(viewModel.obstacles, id: \.self) { obs in
                         let ox = (CGFloat(obs.col) + 0.5) * cellSize
                         let oy = (CGFloat(obs.row) + 0.5) * cellSize
@@ -67,23 +110,50 @@ public struct ParkingLotGridView: View {
                         }
                         .frame(width: tile, height: tile)
                         .position(x: ox, y: oy)
+                        .zIndex(0.85 + Double(obs.row) * 0.01)
                     }
 
-                    let activeStyle = viewModel.busVisualStyle
-                    let inLotBuses = viewModel.buses
-                        .filter { $0.state == .inLot }
-                        .sorted { lhs, rhs in
-                            if lhs.gridBounds.maxRow != rhs.gridBounds.maxRow {
-                                return lhs.gridBounds.maxRow < rhs.gridBounds.maxRow
-                            }
-                            return lhs.gridBounds.minCol < rhs.gridBounds.minCol
-                        }
+                    // Layer 2b: Color-Keyed Barriers (Levels 22+)
+                    ForEach(viewModel.barriers.filter { !$0.isOpen }) { barrier in
+                        let bx = (CGFloat(barrier.coord.col) + 0.5) * cellSize
+                        let by = (CGFloat(barrier.coord.row) + 0.5) * cellSize
+                        let tile = max(13, cellSize - 2.0)
+                        let isBlocked = viewModel.blockedBarrierID == barrier.id
 
+                        ColorBarrierTileView(
+                            color: barrier.color,
+                            tileSize: tile,
+                            isBlocked: isBlocked
+                        )
+                        .position(x: bx, y: by)
+                        .zIndex(0.85 + Double(barrier.coord.row) * 0.01)
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
+                    }
+
+                    // Layer 2c: Garage Tunnels (Levels 28+)
+                    ForEach(viewModel.tunnels) { tunnel in
+                        let tx = (CGFloat(tunnel.coord.col) + 0.5) * cellSize
+                        let ty = (CGFloat(tunnel.coord.row) + 0.5) * cellSize
+                        let tile = max(14, cellSize - 1.5)
+                        let isRecentlySpawned = viewModel.recentlySpawnedTunnelIDs.contains(tunnel.id)
+
+                        GarageTunnelTileView(
+                            tunnel: tunnel,
+                            tileSize: tile,
+                            isRecentlySpawned: isRecentlySpawned
+                        )
+                        .position(x: tx, y: ty)
+                        .zIndex(0.85 + Double(tunnel.coord.row) * 0.01)
+                    }
+
+                    // Layer 1b (Underground) & Layer 3 (Surface): 4-Direction Vehicles
                     ForEach(inLotBuses) { bus in
                         let bounds = bus.gridBounds
                         let spanCols = CGFloat(bounds.maxCol - bounds.minCol + 1)
                         let spanRows = CGFloat(bounds.maxRow - bounds.minRow + 1)
                         let isHorizontal = bus.direction.isHorizontal
+                        let isUnderground = bus.layer > 0
+                        let isRecentlySurfaced = !isUnderground && viewModel.recentlySurfacedBusIDs.contains(bus.id)
 
                         let gap: CGFloat = 2.6
                         let busThickness = HoldingBaysView.gridBusWidth(for: cellSize)
@@ -91,7 +161,7 @@ public struct ParkingLotGridView: View {
                         let busLength = max(busThickness * 1.4, cellSpan * cellSize - gap)
 
                         let centerX = (CGFloat(bounds.minCol) + spanCols * 0.5) * cellSize
-                        let centerY = (CGFloat(bounds.minRow) + spanRows * 0.5) * cellSize + (activeStyle == .clayExtruded ? -1.2 : 0)
+                        let centerY = (CGFloat(bounds.minRow) + spanRows * 0.5) * cellSize + ((activeStyle == .clayExtruded && !isUnderground) ? -1.2 : 0)
 
                         let isBlockedTap = viewModel.blockedBusID == bus.id
                         let isBlocker = viewModel.blockerBusID == bus.id
@@ -103,9 +173,11 @@ public struct ParkingLotGridView: View {
                         let frameW = isHorizontal ? busLength : busThickness
                         let frameH = isHorizontal ? busThickness : busLength
                         let skirtDepth = max(3.0, busThickness * 0.19)
+                        let noseCorner = min(busThickness * 0.44, busLength * 0.28)
+                        let tailCorner = min(busThickness * 0.24, busLength * 0.16)
 
                         ZStack {
-                            if activeStyle == .clayExtruded {
+                            if activeStyle == .clayExtruded && !isUnderground {
                                 // Screen-space 2.5D extruded lower skirt applied AFTER rotation so it always projects straight down (+Y)
                                 BusExtrudedSkirtView(
                                     color: bus.color,
@@ -127,6 +199,30 @@ public struct ParkingLotGridView: View {
                                 )
                             }
 
+                            let borderStrokeColor: Color = {
+                                if isExpired { return Color(red: 0.96, green: 0.20, blue: 0.22) }
+                                if isBlocker { return Color.white }
+                                if isHinted { return Theme.gold }
+                                if isUrgentTimer { return Color(red: 0.96, green: 0.24, blue: 0.24).opacity(0.85) }
+                                return Color.clear
+                            }()
+                            let borderStrokeWidth: CGFloat = (isExpired || isBlocker || isHinted) ? 2.6 : (isUrgentTimer ? 1.8 : 0)
+                            let groundShadowColor: Color = {
+                                if isUnderground { return Color.clear }
+                                if isExpired { return Color(red: 0.95, green: 0.20, blue: 0.22).opacity(0.75) }
+                                if isBlocker { return Color(red: 0.93, green: 0.33, blue: 0.35).opacity(0.65) }
+                                if activeStyle == .clayExtruded { return Color.clear }
+                                if activeStyle == .classicSatin { return Theme.ambientShadow }
+                                if bus.isMystery { return Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.24) }
+                                return bus.color.deepShadowColor.opacity(0.28)
+                            }()
+                            let groundShadowRadius: CGFloat = (isBlocker || isExpired) ? 6 : (activeStyle == .classicSatin ? 2.5 : 2.6)
+                            let groundShadowX: CGFloat = activeStyle == .mattePillow ? 0.4 : 0
+                            let groundShadowY: CGFloat = (isBlocker || isExpired) ? 0 : (activeStyle == .classicSatin ? 2.0 : 2.5)
+                            let secondaryShadowColor: Color = (!isUnderground && activeStyle == .mattePillow)
+                                ? Color(red: 0.18, green: 0.22, blue: 0.30).opacity(0.10)
+                                : Color.clear
+
                             UniformBusSpriteView(
                                 color: bus.color,
                                 secondaryColor: bus.secondaryColor,
@@ -141,40 +237,42 @@ public struct ParkingLotGridView: View {
                                 uprightCounterRotation: -bus.direction.rotationAngle,
                                 style: activeStyle
                             )
+                            .overlay {
+                                if isUnderground {
+                                    UnevenRoundedRectangle(
+                                        topLeadingRadius: noseCorner,
+                                        bottomLeadingRadius: tailCorner,
+                                        bottomTrailingRadius: tailCorner,
+                                        topTrailingRadius: noseCorner,
+                                        style: .continuous
+                                    )
+                                    .fill(Color(red: 0.86, green: 0.90, blue: 0.97).opacity(0.24))
+                                    .allowsHitTesting(false)
+                                }
+                            }
                             .rotationEffect(bus.direction.rotationAngle)
                             .frame(width: frameW, height: frameH)
                             .overlay(
                                 RoundedRectangle(cornerRadius: busThickness * 0.34, style: .continuous)
-                                    .strokeBorder(
-                                        isExpired
-                                            ? Color(red: 0.96, green: 0.20, blue: 0.22)
-                                            : (isBlocker
-                                                ? Color.white
-                                                : (isHinted ? Theme.gold : (isUrgentTimer ? Color(red: 0.96, green: 0.24, blue: 0.24).opacity(0.85) : Color.clear))),
-                                        lineWidth: (isExpired || isBlocker || isHinted) ? 2.6 : (isUrgentTimer ? 1.8 : 0)
-                                    )
+                                    .strokeBorder(borderStrokeColor, lineWidth: borderStrokeWidth)
                             )
+                            .overlay {
+                                if isRecentlySurfaced {
+                                    RoundedRectangle(cornerRadius: busThickness * 0.34, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.85), lineWidth: 2.0)
+                                        .allowsHitTesting(false)
+                                        .transition(.opacity)
+                                }
+                            }
                             // World-space grounded shadow applied AFTER rotation so shadow always casts straight down (+Y)
                             .shadow(
-                                color: isExpired
-                                    ? Color(red: 0.95, green: 0.20, blue: 0.22).opacity(0.75)
-                                    : (isBlocker
-                                        ? Color(red: 0.93, green: 0.33, blue: 0.35).opacity(0.65)
-                                        : (activeStyle == .clayExtruded
-                                            ? Color.clear
-                                            : (activeStyle == .classicSatin
-                                                ? Theme.ambientShadow
-                                                : (bus.isMystery
-                                                    ? Color(red: 0.26, green: 0.30, blue: 0.38).opacity(0.24)
-                                                    : bus.color.deepShadowColor.opacity(0.28))))),
-                                radius: (isBlocker || isExpired) ? 6 : (activeStyle == .classicSatin ? 2.5 : 2.6),
-                                x: activeStyle == .mattePillow ? 0.4 : 0,
-                                y: (isBlocker || isExpired) ? 0 : (activeStyle == .classicSatin ? 2.0 : 2.5)
+                                color: groundShadowColor,
+                                radius: groundShadowRadius,
+                                x: groundShadowX,
+                                y: groundShadowY
                             )
                             .shadow(
-                                color: activeStyle == .mattePillow
-                                    ? Color(red: 0.18, green: 0.22, blue: 0.30).opacity(0.10)
-                                    : Color.clear,
+                                color: secondaryShadowColor,
                                 radius: 1.4,
                                 x: 0,
                                 y: 1.4
@@ -182,25 +280,75 @@ public struct ParkingLotGridView: View {
                         }
                         .frame(width: frameW, height: frameH)
                         .contentShape(Rectangle())
-                        .opacity(isDimmedByFocus ? 0.62 : 1.0)
+                        .saturation(isUnderground ? 0.72 : 1.0)
+                        .opacity(isUnderground ? (isDimmedByFocus ? 0.46 : 0.68) : (isDimmedByFocus ? 0.62 : 1.0))
                         .scaleEffect(
-                            isExpired
-                                ? 1.08
-                                : (isHinted || viewModel.isVIPAirliftModeActive
-                                    ? 1.07
-                                    : (isBlocker ? 1.06 : (isBlockedTap ? 0.94 : 1.0)))
+                            isUnderground
+                                ? (isBlockedTap ? 0.84 : 0.88)
+                                : (isExpired
+                                    ? 1.08
+                                    : (isHinted || viewModel.isVIPAirliftModeActive
+                                        ? 1.07
+                                        : (isBlocker ? 1.06 : (isRecentlySurfaced ? 1.04 : (isBlockedTap ? 0.94 : 1.0)))))
                         )
+                        .offset(y: isUnderground ? 1.5 : 0)
                         .position(
                             x: centerX + (isBlockedTap ? CGFloat(bus.direction.colDelta) * 4.5 : 0),
                             y: centerY + (isBlockedTap ? CGFloat(bus.direction.rowDelta) * 4.5 : 0)
                         )
-                        .zIndex(isExpired ? 30 : (isBlocker || isHinted ? 20 : 1.0 + Double(bounds.maxRow) * 0.01))
+                        .zIndex(
+                            isUnderground
+                                ? (0.25 + Double(bounds.maxRow) * 0.005)
+                                : (isExpired ? 30 : (isBlocker || isHinted ? 20 : 1.0 + Double(bounds.maxRow) * 0.01))
+                        )
+                        .animation(.spring(response: 0.34, dampingFraction: 0.76), value: bus.layer)
+                        .animation(.spring(response: 0.28, dampingFraction: 0.74), value: isRecentlySurfaced)
                         .onTapGesture {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
                                 _ = viewModel.tapBus(bus.id)
                             }
                         }
                         .transition(.identity)
+                    }
+
+                    // Layer 4: Linked Tandem Coupler Bridges (Levels 45+)
+                    let linkedPairs: [(groupID: UUID, busA: Bus, busB: Bus)] = {
+                        var grouped: [UUID: [Bus]] = [:]
+                        for bus in inLotBuses where bus.layer == 0 {
+                            if let gid = bus.linkedGroupID {
+                                grouped[gid, default: []].append(bus)
+                            }
+                        }
+                        return grouped.compactMap { gid, members in
+                            guard members.count == 2 else { return nil }
+                            return (groupID: gid, busA: members[0], busB: members[1])
+                        }
+                        .sorted { $0.groupID.uuidString < $1.groupID.uuidString }
+                    }()
+
+                    ForEach(linkedPairs, id: \.groupID) { pair in
+                        let yShift: CGFloat = (activeStyle == .clayExtruded ? -1.2 : 0)
+                        let bA = pair.busA.gridBounds
+                        let centerA = CGPoint(
+                            x: (CGFloat(bA.minCol) + CGFloat(bA.maxCol - bA.minCol + 1) * 0.5) * cellSize,
+                            y: (CGFloat(bA.minRow) + CGFloat(bA.maxRow - bA.minRow + 1) * 0.5) * cellSize + yShift
+                        )
+                        let bB = pair.busB.gridBounds
+                        let centerB = CGPoint(
+                            x: (CGFloat(bB.minCol) + CGFloat(bB.maxCol - bB.minCol + 1) * 0.5) * cellSize,
+                            y: (CGFloat(bB.minRow) + CGFloat(bB.maxRow - bB.minRow + 1) * 0.5) * cellSize + yShift
+                        )
+                        let maxRow = max(bA.maxRow, bB.maxRow)
+                        let isBlocked = viewModel.blockedLinkedGroupID == pair.groupID
+
+                        LinkedTandemBridgeView(
+                            centerA: centerA,
+                            centerB: centerB,
+                            cellSize: cellSize,
+                            isBlocked: isBlocked
+                        )
+                        .zIndex(2.50 + Double(maxRow) * 0.01)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
                     }
                 }
                 .frame(width: gridWidth, height: gridHeight)
@@ -221,6 +369,7 @@ public struct ParkingLotGridView: View {
 /// Renders the perimeter drive lane hugging the lot's occupied bounds and the recessed asphalt stall tiles under each vehicle's footprint.
 private struct LotArchitecturalPadView: View {
     let allBuses: [Bus]
+    let extraCoords: [GridCoord]
     let rows: Int
     let cols: Int
     let cellSize: CGFloat
@@ -228,7 +377,7 @@ private struct LotArchitecturalPadView: View {
     var body: some View {
         let gridW = CGFloat(cols) * cellSize
         let gridH = CGFloat(rows) * cellSize
-        let allCells = allBuses.flatMap(\.cells)
+        let allCells = allBuses.flatMap(\.cells) + extraCoords
         let minR = allCells.map(\.row).min() ?? 0
         let maxR = allCells.map(\.row).max() ?? (rows - 1)
         let minC = allCells.map(\.col).min() ?? 0
@@ -275,6 +424,271 @@ private struct LotArchitecturalPadView: View {
             .frame(width: gridW, height: gridH)
         }
         .frame(width: gridW, height: gridH)
+    }
+}
+
+/// Soft Clay 2.5D Garage Tunnel tile (Levels 28+): shows exit arch facing `tunnel.direction`,
+/// next queued bus color peek, upright blue count pill, or closed matte shutter slats when empty.
+private struct GarageTunnelTileView: View {
+    let tunnel: GarageTunnel
+    let tileSize: CGFloat
+    let isRecentlySpawned: Bool
+
+    var body: some View {
+        let corner = tileSize * 0.28
+        let isEmpty = tunnel.queuedBuses.isEmpty
+        let nextColor = tunnel.queuedBuses.first?.color.primaryColor
+        let archW = tileSize * 0.68
+        let archH = tileSize * 0.66
+        let archCorner = archW * 0.44
+        let archShape = UnevenRoundedRectangle(
+            topLeadingRadius: archCorner,
+            bottomLeadingRadius: 2.0,
+            bottomTrailingRadius: 2.0,
+            topTrailingRadius: archCorner,
+            style: .continuous
+        )
+
+        ZStack {
+            // Soft Clay 2.5D lower clay lip
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(Color(red: 0.64, green: 0.68, blue: 0.76))
+                .offset(y: 2.2)
+                .shadow(color: Theme.ambientShadow, radius: 2.2, y: 1.5)
+
+            // Pastel top housing with white rim
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.93, green: 0.95, blue: 0.99),
+                            Color(red: 0.80, green: 0.84, blue: 0.91)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.1)
+                )
+
+            // Rotated arch mouth facing `tunnel.direction`
+            ZStack(alignment: .top) {
+                archShape
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.34, green: 0.40, blue: 0.52),
+                                Color(red: 0.50, green: 0.56, blue: 0.68)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        archShape
+                            .strokeBorder(Color.black.opacity(0.18), lineWidth: 0.7)
+                    )
+
+                if isEmpty {
+                    // Closed matte shutter slats when empty
+                    VStack(spacing: max(1.6, archH * 0.11)) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Capsule()
+                                .fill(Color(red: 0.76, green: 0.80, blue: 0.88))
+                                .frame(width: archW * 0.72, height: max(1.6, archH * 0.12))
+                        }
+                    }
+                    .frame(width: archW, height: archH)
+                    .opacity(0.72)
+                } else {
+                    VStack(spacing: max(1.0, archH * 0.06)) {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: max(6.0, tileSize * 0.28), weight: .black))
+                            .foregroundStyle(.white)
+                            .shadow(color: Color.black.opacity(0.35), radius: 1, y: 0.5)
+
+                        if let peekColor = nextColor {
+                            Capsule()
+                                .fill(peekColor)
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(Color.white.opacity(0.72), lineWidth: 0.7)
+                                )
+                                .frame(width: archW * 0.68, height: max(3.6, archH * 0.28))
+                        }
+                    }
+                    .frame(width: archW, height: archH)
+                }
+            }
+            .frame(width: archW, height: archH)
+            .offset(y: -tileSize * 0.06)
+            .rotationEffect(tunnel.direction.rotationAngle)
+        }
+        .frame(width: tileSize, height: tileSize)
+        .overlay(alignment: .topTrailing) {
+            if !isEmpty {
+                Text("\(tunnel.queuedBuses.count)")
+                    .font(.system(size: max(7.0, tileSize * 0.34), weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, max(3.0, tileSize * 0.15))
+                    .padding(.vertical, 1.0)
+                    .background(
+                        Capsule()
+                            .fill(Theme.accent)
+                            .overlay(
+                                Capsule().strokeBorder(Color.white, lineWidth: 1.0)
+                            )
+                    )
+                    .shadow(color: Theme.ambientShadow, radius: 1.5, y: 0.8)
+                    .offset(x: 3.0, y: -3.0)
+            }
+        }
+        .scaleEffect(isRecentlySpawned ? 1.08 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.65), value: isRecentlySpawned)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Color-Keyed Barrier gate tile (Levels 22+): bright pastel clay pedestal with color-matched border,
+/// inner gradient core, diagonal white sheen bars, and upright `key.fill` icon.
+private struct ColorBarrierTileView: View {
+    let color: PassengerColor
+    let tileSize: CGFloat
+    let isBlocked: Bool
+
+    var body: some View {
+        let corner = tileSize * 0.28
+        let coreInset = max(2.2, tileSize * 0.14)
+        let coreCorner = max(2.4, corner - coreInset * 0.5)
+
+        ZStack {
+            // Subtle Soft Clay 2.5D pedestal lip
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(color.accentColor.opacity(0.68))
+                .offset(y: 1.8)
+
+            // Bright pastel clay pedestal with color border & soft colored glow
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.95), color.highlightColor.opacity(0.55)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(color.primaryColor, lineWidth: 1.5)
+                )
+                .shadow(
+                    color: color.primaryColor.opacity(isBlocked ? 0.58 : 0.32),
+                    radius: isBlocked ? 5.5 : 3.0,
+                    y: 1.2
+                )
+
+            // Inner gradient core with 2 diagonal 45° white sheen bars
+            RoundedRectangle(cornerRadius: coreCorner, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [color.highlightColor, color.primaryColor],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay {
+                    HStack(spacing: max(2.5, tileSize * 0.16)) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.30))
+                            .frame(width: max(2.0, tileSize * 0.12), height: tileSize * 1.4)
+                        Rectangle()
+                            .fill(Color.white.opacity(0.22))
+                            .frame(width: max(1.4, tileSize * 0.08), height: tileSize * 1.4)
+                    }
+                    .rotationEffect(.degrees(45))
+                    .clipShape(RoundedRectangle(cornerRadius: coreCorner, style: .continuous))
+                }
+                .padding(coreInset)
+
+            // Upright white key icon
+            Image(systemName: "key.fill")
+                .font(.system(size: max(7.0, tileSize * 0.42), weight: .black))
+                .foregroundStyle(.white)
+                .shadow(color: color.deepShadowColor.opacity(0.55), radius: 1.2, y: 0.6)
+
+            // Blocked pulse white ring
+            if isBlocked {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(Color.white, lineWidth: 2.0)
+            }
+        }
+        .frame(width: tileSize, height: tileSize)
+        .scaleEffect(isBlocked ? 1.14 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Champagne-gold coupler bridge joining two Linked Tandem surface buses (Levels 45+).
+private struct LinkedTandemBridgeView: View {
+    let centerA: CGPoint
+    let centerB: CGPoint
+    let cellSize: CGFloat
+    let isBlocked: Bool
+
+    var body: some View {
+        let midX = (centerA.x + centerB.x) * 0.5
+        let midY = (centerA.y + centerB.y) * 0.5
+        let dx = centerB.x - centerA.x
+        let dy = centerB.y - centerA.y
+        let dist = hypot(dx, dy)
+        let angle = Angle(radians: Double(atan2(dy, dx)))
+        let bridgeLength = max(14, min(dist, max(cellSize * 0.85, dist - cellSize * 0.45)))
+        let bridgeHeight = max(5.5, min(7.5, cellSize * 0.26))
+        let accentTone = isBlocked ? Theme.dangerAmber : Theme.gold
+
+        ZStack {
+            // Rotated champagne-gold coupler capsule spanning the pair
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: isBlocked
+                            ? [Color(red: 1.0, green: 0.76, blue: 0.48), Theme.dangerAmber]
+                            : [Color(red: 1.0, green: 0.94, blue: 0.72), Theme.gold],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0)
+                )
+                .frame(width: bridgeLength, height: bridgeHeight)
+                .shadow(color: Theme.ambientShadow, radius: 2.0, y: 1.2)
+                .rotationEffect(angle)
+
+            // Upright 9.5pt white circle medallion with gold/amber rim and link symbol
+            ZStack {
+                Circle()
+                    .fill(Color.white)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(accentTone, lineWidth: 1.2)
+                    )
+                    .shadow(color: Theme.ambientShadow, radius: 1.5, y: 0.8)
+
+                Image(systemName: "link")
+                    .font(.system(size: 5.8, weight: .black))
+                    .foregroundStyle(accentTone)
+            }
+            .frame(width: 9.5, height: 9.5)
+        }
+        .scaleEffect(isBlocked ? 1.16 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
+        .position(x: midX, y: midY)
+        .allowsHitTesting(false)
     }
 }
 

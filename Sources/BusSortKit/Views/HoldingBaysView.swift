@@ -17,6 +17,8 @@ public struct HoldingBaysView: View {
     public let isVIPBoostSelected: Bool
     public let isDangerLowBays: Bool
     public let busVisualStyle: BusVisualStyle
+    public let turboBayIndex: Int?
+    public let turboBayColor: PassengerColor?
     public let onSelectVIPBay: () -> Void
     public let onUnlockExtraBay: () -> Void
 
@@ -49,6 +51,8 @@ public struct HoldingBaysView: View {
         isVIPBoostSelected: Bool = false,
         isDangerLowBays: Bool = false,
         busVisualStyle: BusVisualStyle = .clayExtruded,
+        turboBayIndex: Int? = nil,
+        turboBayColor: PassengerColor? = nil,
         onSelectVIPBay: @escaping () -> Void = {},
         onUnlockExtraBay: @escaping () -> Void = {}
     ) {
@@ -61,6 +65,8 @@ public struct HoldingBaysView: View {
         self.isVIPBoostSelected = isVIPBoostSelected
         self.isDangerLowBays = isDangerLowBays
         self.busVisualStyle = busVisualStyle
+        self.turboBayIndex = turboBayIndex
+        self.turboBayColor = turboBayColor
         self.onSelectVIPBay = onSelectVIPBay
         self.onUnlockExtraBay = onUnlockExtraBay
     }
@@ -142,6 +148,7 @@ public struct HoldingBaysView: View {
                     let busInBay = busForBay(bayIdx)
                     let isReceivingPassenger = activeEvents.contains { $0.toBayIndex == bayIdx }
                     let isLastEmptyRegularBay = isDangerLowBays && bayIdx > 0 && busInBay == nil
+                    let bayTurboColor: PassengerColor? = (bayIdx == turboBayIndex && bayIdx > 0) ? turboBayColor : nil
                     let isIncomingBus: Bool = {
                         if let busInBay, case .drivingToBay = busInBay.state { return true }
                         return false
@@ -161,6 +168,7 @@ public struct HoldingBaysView: View {
                         isReceivingPassenger: isReceivingPassenger,
                         isIncomingBus: isIncomingBus,
                         isDangerWarning: isLastEmptyRegularBay,
+                        turboColor: bayTurboColor,
                         busVisualStyle: busVisualStyle
                     )
                     .background(
@@ -200,6 +208,25 @@ public struct HoldingBaysView: View {
                             Text("VIP")
                                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                                 .foregroundStyle(Theme.gold)
+                        } else if bayIdx == turboBayIndex, let tColor = turboBayColor {
+                            HStack(spacing: 1.5) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 6.5, weight: .black))
+                                Text("+25")
+                                    .font(.system(size: 8.0, weight: .black, design: .rounded))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(tColor.deepShadowColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(tColor.primaryColor.opacity(0.16))
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(tColor.primaryColor.opacity(0.50), lineWidth: 0.9)
+                                    )
+                            )
                         }
                     }
                     .position(x: pillX, y: footerCenterY)
@@ -392,24 +419,34 @@ private struct CurbsideLoadingBayView: View {
     let isReceivingPassenger: Bool
     let isIncomingBus: Bool
     let isDangerWarning: Bool
+    let turboColor: PassengerColor?
     let busVisualStyle: BusVisualStyle
 
     @State private var dangerPulse: Bool = false
+    @State private var turboPulse: Bool = false
 
     var body: some View {
         let bayCorner = min(bayWidth * 0.34, 8.0)
         let theta = angleDegrees * .pi / 180.0
         let stallShape = RoundedRectangle(cornerRadius: bayCorner, style: .continuous)
+        let activeTurboColor: PassengerColor? = (bus == nil && !isIncomingBus && !isDangerWarning && !isVIPSlot) ? turboColor : nil
         let stallTint: Color = isVIPSlot
             ? Theme.gold.opacity(isVIPSelected ? 0.26 : 0.14)
             : (isDangerWarning
                 ? Theme.dangerAmber.opacity(dangerPulse ? 0.24 : 0.10)
-                : (isIncomingBus ? Theme.accent.opacity(0.16) : Theme.slot.opacity(0.16)))
+                : (isIncomingBus
+                    ? Theme.accent.opacity(0.16)
+                    : (activeTurboColor.map { $0.primaryColor.opacity(0.16) } ?? Theme.slot.opacity(0.16))))
         let railStroke: Color = isVIPSlot
             ? Theme.gold.opacity(isVIPSelected ? 0.95 : 0.75)
             : (isDangerWarning
                 ? Theme.dangerAmber.opacity(dangerPulse ? 0.92 : 0.45)
-                : (isIncomingBus ? Theme.accent.opacity(0.75) : Theme.slotEdge.opacity(0.95)))
+                : (isIncomingBus
+                    ? Theme.accent.opacity(0.75)
+                    : (activeTurboColor.map { $0.primaryColor.opacity(0.84) } ?? Theme.slotEdge.opacity(0.95))))
+        let railLineWidth: CGFloat = activeTurboColor != nil
+            ? 1.75
+            : ((isVIPSelected || isDangerWarning || isIncomingBus) ? 1.6 : 1.2)
 
         ZStack {
             // 1. Clean complete rounded echelon stall rotated at `-35°`
@@ -417,7 +454,12 @@ private struct CurbsideLoadingBayView: View {
                 .fill(stallTint)
                 .overlay(
                     stallShape
-                        .strokeBorder(railStroke, lineWidth: (isVIPSelected || isDangerWarning || isIncomingBus) ? 1.6 : 1.2)
+                        .strokeBorder(railStroke, lineWidth: railLineWidth)
+                )
+                .shadow(
+                    color: activeTurboColor.map { $0.primaryColor.opacity(turboPulse ? 0.32 : 0.16) } ?? .clear,
+                    radius: turboPulse ? 6.5 : 3.5,
+                    y: 0
                 )
                 .frame(width: bayWidth, height: bayHeight)
                 .rotationEffect(.degrees(angleDegrees))
@@ -425,11 +467,19 @@ private struct CurbsideLoadingBayView: View {
                 isDangerWarning ? .easeInOut(duration: 0.75).repeatForever(autoreverses: true) : .default,
                 value: dangerPulse
             )
+            .animation(
+                activeTurboColor != nil ? .easeInOut(duration: 1.35).repeatForever(autoreverses: true) : .default,
+                value: turboPulse
+            )
             .onChange(of: isDangerWarning) { _, active in
                 dangerPulse = active
             }
+            .onChange(of: activeTurboColor != nil) { _, active in
+                turboPulse = active
+            }
             .onAppear {
                 if isDangerWarning { dangerPulse = true }
+                if activeTurboColor != nil { turboPulse = true }
             }
 
             // 2. Parked bus (nose-anchored at curb, rotated `-35°`, world-space shadow AFTER rotation)
@@ -506,6 +556,21 @@ private struct CurbsideLoadingBayView: View {
                     .font(.system(size: max(11, bayWidth * 0.36), weight: .bold))
                     .foregroundStyle(Theme.gold)
                     .frame(width: bayWidth, height: bayHeight)
+            } else if let tColor = activeTurboColor {
+                let badgeDiameter = max(15, bayWidth * 0.62)
+                ZStack {
+                    Circle()
+                        .fill(tColor.primaryColor)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white, lineWidth: 1.25)
+                        )
+                        .shadow(color: tColor.primaryColor.opacity(0.32), radius: 3, y: 1)
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: max(8.5, badgeDiameter * 0.50), weight: .black))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: badgeDiameter, height: badgeDiameter)
             }
         }
         .frame(width: bayWidth, height: bayHeight)

@@ -80,6 +80,8 @@ public struct BusSortMainView: View {
                                 isVIPBoostSelected: viewModel.isVIPAirliftModeActive,
                                 isDangerLowBays: viewModel.isDangerLowBays,
                                 busVisualStyle: viewModel.busVisualStyle,
+                                turboBayIndex: viewModel.turboBayIndex,
+                                turboBayColor: viewModel.turboBayColor,
                                 onSelectVIPBay: {
                                     viewModel.activateBooster(.vipAirlift)
                                 },
@@ -1370,6 +1372,204 @@ private struct GameGuideSheet: View {
                                 .frame(width: 18, height: 18)
                             }
                             .frame(width: 56)
+                        }
+
+                        guideRow(
+                            title: "Underground Deck (Level 35+)",
+                            subtitle: "Hidden buses sit beneath surface traffic. Clear every surface bus above them and they pop up ready to roll!"
+                        ) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color(red: 0.16, green: 0.21, blue: 0.30).opacity(0.18))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(
+                                                PassengerColor.cyan.primaryColor.opacity(0.70),
+                                                style: StrokeStyle(lineWidth: 1.1, dash: [3, 2])
+                                            )
+                                    )
+                                    .frame(width: 44, height: 18)
+                                    .offset(x: 4, y: 5)
+
+                                UniformBusSpriteView(
+                                    color: .cyan,
+                                    capacity: 9,
+                                    thickness: 12,
+                                    length: 36
+                                )
+                                .rotationEffect(.degrees(90))
+                                .opacity(0.45)
+                                .offset(x: 4, y: 5)
+
+                                UniformBusSpriteView(
+                                    color: .crimson,
+                                    capacity: 3,
+                                    thickness: 13,
+                                    length: 26
+                                )
+                                .rotationEffect(.degrees(90))
+                                .shadow(color: Theme.ambientShadow, radius: 2.5, y: 1.5)
+                                .offset(x: -7, y: -4)
+                            }
+                            .frame(width: 56, height: 32)
+                        }
+
+                        guideRow(
+                            title: "Garage Tunnel (Level 28+)",
+                            subtitle: "Spawns queued buses whenever its exit lane clears. The blue badge shows how many buses remain inside."
+                        ) {
+                            ZStack(alignment: .topTrailing) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color(red: 0.30, green: 0.35, blue: 0.44),
+                                                    Color(red: 0.18, green: 0.22, blue: 0.30)
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .strokeBorder(Color.white.opacity(0.45), lineWidth: 1)
+                                        )
+                                        .frame(width: 40, height: 24)
+
+                                    HStack(spacing: 3) {
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(Color.black.opacity(0.55))
+                                            .frame(width: 18, height: 14)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 9, weight: .black))
+                                            .foregroundStyle(Color.white.opacity(0.9))
+                                    }
+                                }
+
+                                Text("3")
+                                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .frame(width: 15, height: 15)
+                                    .background(
+                                        Circle()
+                                            .fill(Theme.accent)
+                                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.25))
+                                    )
+                                    .offset(x: 4, y: -4)
+                            }
+                            .frame(width: 56, height: 32)
+                        }
+
+                        guideRow(
+                            title: "Linked Tandem Pair (Level 45+)",
+                            subtitle: "Two buses joined by a gold coupler launch together! Make sure BOTH exit paths are clear and 2 bays are open."
+                        ) {
+                            ZStack {
+                                HStack(spacing: 5) {
+                                    UniformBusSpriteView(
+                                        color: .crimson,
+                                        capacity: 3,
+                                        thickness: 12,
+                                        length: 22
+                                    )
+                                    .rotationEffect(.degrees(90))
+                                    .frame(width: 22, height: 12)
+
+                                    UniformBusSpriteView(
+                                        color: .amber,
+                                        capacity: 3,
+                                        thickness: 12,
+                                        length: 22
+                                    )
+                                    .rotationEffect(.degrees(90))
+                                    .frame(width: 22, height: 12)
+                                }
+
+                                Capsule()
+                                    .fill(Theme.gold)
+                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
+                                    .frame(width: 14, height: 6)
+                                    .shadow(color: Theme.gold.opacity(0.45), radius: 2, y: 1)
+                            }
+                            .frame(width: 56, height: 28)
+                        }
+
+                        guideRow(
+                            title: "Color-Keyed Barrier (Level 22+)",
+                            subtitle: "Blocks the lane until any full bus of the matching color departs — then the gate drops open!"
+                        ) {
+                            ZStack {
+                                HStack(spacing: 0) {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(Color(red: 0.36, green: 0.41, blue: 0.48))
+                                        .frame(width: 5, height: 18)
+
+                                    Capsule()
+                                        .fill(PassengerColor.emerald.primaryColor)
+                                        .overlay(
+                                            HStack(spacing: 5) {
+                                                ForEach(0..<4, id: \.self) { _ in
+                                                    Rectangle()
+                                                        .fill(Color.white.opacity(0.65))
+                                                        .frame(width: 3, height: 9)
+                                                        .rotationEffect(.degrees(22))
+                                                }
+                                            }
+                                            .clipped()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(Color.white.opacity(0.85), lineWidth: 0.8)
+                                        )
+                                        .frame(width: 38, height: 7)
+
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(Color(red: 0.36, green: 0.41, blue: 0.48))
+                                        .frame(width: 5, height: 18)
+                                }
+
+                                ZStack {
+                                    Circle()
+                                        .fill(PassengerColor.emerald.primaryColor)
+                                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.25))
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: 7.5, weight: .black))
+                                        .foregroundStyle(.white)
+                                }
+                                .frame(width: 16, height: 16)
+                                .shadow(color: PassengerColor.emerald.primaryColor.opacity(0.35), radius: 2, y: 1)
+                            }
+                            .frame(width: 56, height: 28)
+                        }
+
+                        guideRow(
+                            title: "Turbo Bonus Bay (⚡, Level 18+)",
+                            subtitle: "Park a matching-color bus in the ⚡ bay for +25 bonus coins and +35% Fever! Any bus can still park there normally."
+                        ) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(PassengerColor.magenta.primaryColor.opacity(0.16))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(PassengerColor.magenta.primaryColor.opacity(0.84), lineWidth: 1.5)
+                                    )
+                                    .shadow(color: PassengerColor.magenta.primaryColor.opacity(0.30), radius: 3, y: 0)
+                                    .frame(width: 18, height: 34)
+                                    .rotationEffect(.degrees(HoldingBaysView.echelonAngleDegrees))
+
+                                ZStack {
+                                    Circle()
+                                        .fill(PassengerColor.magenta.primaryColor)
+                                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.25))
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 8.5, weight: .black))
+                                        .foregroundStyle(.white)
+                                }
+                                .frame(width: 16, height: 16)
+                                .shadow(color: PassengerColor.magenta.primaryColor.opacity(0.32), radius: 2, y: 1)
+                            }
+                            .frame(width: 56, height: 34)
                         }
                     }
                 }
