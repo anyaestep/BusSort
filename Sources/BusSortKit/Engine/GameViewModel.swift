@@ -1363,6 +1363,16 @@ public final class GameViewModel: ObservableObject {
         turboBayColor = nextTurboBayColor(excluding: tColor)
     }
 
+    /// Flashes a closed Color-Keyed Barrier and explains how to unlock it when the player taps the gate tile directly.
+    public func tapBarrier(_ barrierID: UUID) {
+        guard status == .playing,
+              let barrier = barriers.first(where: { $0.id == barrierID && !$0.isOpen }) else {
+            return
+        }
+        flashBlockedBarrier(barrier.id)
+        showBanner("Depart a full \(barrier.color.displayName) bus to open this gate!")
+    }
+
     private func flashBlockedBarrier(_ barrierID: UUID) {
         withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
             blockedBarrierID = barrierID

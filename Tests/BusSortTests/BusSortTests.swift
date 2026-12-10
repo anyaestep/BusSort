@@ -1148,6 +1148,46 @@ struct BusSortTests {
         #expect(vm.status == .won)
     }
 
+    @Test("Tapping a closed Color-Keyed Barrier flashes it and displays an unlock explanation banner")
+    @MainActor
+    func testTapBarrierExplainsUnlockRule() {
+        let barrier = ColorBarrier(
+            coord: GridCoord(row: 3, col: 8),
+            color: .amethyst,
+            isOpen: false
+        )
+        let purpleBus = Bus(
+            color: .amethyst,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 3), GridCoord(row: 5, col: 3)]
+        )
+        let config = LevelConfig(
+            levelNumber: 22,
+            gridRows: 16,
+            gridCols: 16,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 1,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [purpleBus],
+            barriers: [barrier],
+            circlePassengers: [Passenger(color: .amethyst, queueIndex: -1, circleSlot: 0)],
+            queues: [[], []],
+            solutionOrder: [purpleBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 22, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        vm.tapBarrier(barrier.id)
+        #expect(vm.blockedBarrierID == barrier.id)
+        #expect(vm.statusBannerMessage == "Depart a full Purple bus to open this gate!")
+    }
+
     @Test("Color-Bonus Turbo Dock Bay awards +25 coins, boosts feverProgress, and cycles turboBayColor")
     @MainActor
     func testColorBonusTurboDockBayRewardsAndCycles() {

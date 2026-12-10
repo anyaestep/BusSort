@@ -125,6 +125,10 @@ public struct ParkingLotGridView: View {
                             tileSize: tile,
                             isBlocked: isBlocked
                         )
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            viewModel.tapBarrier(barrier.id)
+                        }
                         .position(x: bx, y: by)
                         .zIndex(0.85 + Double(barrier.coord.row) * 0.01)
                         .transition(.scale(scale: 0.2).combined(with: .opacity))
@@ -627,7 +631,6 @@ private struct ColorBarrierTileView: View {
         .frame(width: tileSize, height: tileSize)
         .scaleEffect(isBlocked ? 1.14 : 1.0)
         .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
-        .allowsHitTesting(false)
     }
 }
 
