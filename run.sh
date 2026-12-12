@@ -12,13 +12,9 @@ echo "Compiling Anya's Bus Sorting..."
 swiftc \
   -module-cache-path /tmp/swift-module-cache \
   -Xcc -fmodules-cache-path=/tmp/clang-module-cache \
-  "$SCRIPT_DIR/Sources/BusSortKit/Models/GameModels.swift" \
-  "$SCRIPT_DIR/Sources/BusSortKit/Engine/LevelGenerator.swift" \
-  "$SCRIPT_DIR/Sources/BusSortKit/Engine/GameViewModel.swift" \
-  "$SCRIPT_DIR/Sources/BusSortKit/Views/StationQueuesView.swift" \
-  "$SCRIPT_DIR/Sources/BusSortKit/Views/HoldingBaysView.swift" \
-  "$SCRIPT_DIR/Sources/BusSortKit/Views/ParkingLotGridView.swift" \
-  "$SCRIPT_DIR/Sources/BusSortKit/Views/BusSortMainView.swift" \
+  "$SCRIPT_DIR"/Sources/BusSortKit/Models/*.swift \
+  "$SCRIPT_DIR"/Sources/BusSortKit/Engine/*.swift \
+  "$SCRIPT_DIR"/Sources/BusSortKit/Views/*.swift \
   "$SCRIPT_DIR/Sources/BusSortApp/BusSortApp.swift" \
   -o "$MACOS_DIR/BusSort"
 

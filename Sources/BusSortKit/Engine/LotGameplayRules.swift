@@ -1,0 +1,424 @@
+import Foundation
+
+/// High-speed flat-array representation of lot occupancy for O(1) cell checks and allocation-free ray casts.
+/// Cell encoding uses `-1` for empty, `-2` for solid obstacles/walls, and `>= 0` for the occupying bus index.
+struct FlatLotGrid {
+    static let emptyCell = -1
+    static let solidCell = -2
+
+    let rows: Int
+    let cols: Int
+    private(set) var cells: [Int]
+
+    init(rows: Int, cols: Int) {
+        self.rows = rows
+        self.cols = cols
+        self.cells = Array(repeating: Self.emptyCell, count: rows * cols)
+    }
+
+    @inline(__always)
+    func inBounds(row: Int, col: Int) -> Bool {
+        row >= 0 && row < rows && col >= 0 && col < cols
+    }
+
+    @inline(__always)
+    func value(row: Int, col: Int) -> Int {
+        cells[row * cols + col]
+    }
+
+    mutating func markSolid(_ coord: GridCoord) {
+        guard inBounds(row: coord.row, col: coord.col) else { return }
+        cells[coord.row * cols + coord.col] = Self.solidCell
+    }
+
+    mutating func clear(_ coord: GridCoord) {
+        guard inBounds(row: coord.row, col: coord.col) else { return }
+        cells[coord.row * cols + coord.col] = Self.emptyCell
+    }
+
+    mutating func markBus(index: Int, busCells: [GridCoord]) {
+        for coord in busCells where inBounds(row: coord.row, col: coord.col) {
+            cells[coord.row * cols + coord.col] = index
+        }
+    }
+
+    mutating func clearBus(busCells: [GridCoord]) {
+        for coord in busCells where inBounds(row: coord.row, col: coord.col) {
+            cells[coord.row * cols + coord.col] = Self.emptyCell
+        }
+    }
+
+    /// Walks the exit ray of `bus` without allocating intermediate Sets.
+    func isPathClear(for bus: Bus, ignoringIndexA: Int = -1, ignoringIndexB: Int = -1) -> Bool {
+        let head = bus.headCell
+        let dRow = bus.direction.rowDelta
+        let dCol = bus.direction.colDelta
+        var r = head.row + dRow
+        var c = head.col + dCol
+        while r >= 0 && r < rows && c >= 0 && c < cols {
+            let v = cells[r * cols + c]
+            if v == Self.solidCell {
+                return false
+            }
+            if v >= 0 && v != ignoringIndexA && v != ignoringIndexB {
+                return false
+            }
+            r += dRow
+            c += dCol
+        }
+        return true
+    }
+}
+
+/// Reusable flat spatial index for runtime exit-path and barrier inspection across multiple buses.
+struct LotOccupancyIndex {
+    let rows: Int
+    let cols: Int
+    private var busByCell: [Int]
+    private var isSolidCell: [Bool]
+    private var closedBarrierByCell: [Int]
+
+    init(
+        rows: Int,
+        cols: Int,
+        buses: [Bus],
+        obstacles: [GridCoord],
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier]
+    ) {
+        let count = rows * cols
+        self.rows = rows
+        self.cols = cols
+        self.busByCell = Array(repeating: -1, count: count)
+        self.isSolidCell = Array(repeating: false, count: count)
+        self.closedBarrierByCell = Array(repeating: -1, count: count)
+
+        for (busIdx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+            for cell in bus.cells where cell.row >= 0 && cell.row < rows && cell.col >= 0 && cell.col < cols {
+                busByCell[cell.row * cols + cell.col] = busIdx
+            }
+        }
+        for obs in obstacles where obs.row >= 0 && obs.row < rows && obs.col >= 0 && obs.col < cols {
+            isSolidCell[obs.row * cols + obs.col] = true
+        }
+        for tunnel in tunnels {
+            let c = tunnel.coord
+            if c.row >= 0 && c.row < rows && c.col >= 0 && c.col < cols {
+                isSolidCell[c.row * cols + c.col] = true
+            }
+        }
+        for (bIdx, barrier) in barriers.enumerated() where !barrier.isOpen {
+            let c = barrier.coord
+            if c.row >= 0 && c.row < rows && c.col >= 0 && c.col < cols {
+                closedBarrierByCell[c.row * cols + c.col] = bIdx
+            }
+        }
+    }
+
+    /// Inspects `bus`'s exit lane in one pass, returning whether it can exit, the first blocking bus, or the first closed barrier.
+    func inspectExitRay(
+        for bus: Bus,
+        buses: [Bus],
+        barriers: [ColorBarrier],
+        ignoringBusIDs: Set<UUID> = []
+    ) -> (canExit: Bool, blockerBus: Bus?, blockingBarrier: ColorBarrier?) {
+        guard bus.state == .inLot else { return (false, nil, nil) }
+
+        if bus.layer > 0 {
+            for cell in bus.cells where cell.row >= 0 && cell.row < rows && cell.col >= 0 && cell.col < cols {
+                let ownerIdx = busByCell[cell.row * cols + cell.col]
+                if ownerIdx >= 0 {
+                    let owner = buses[ownerIdx]
+                    if owner.id != bus.id {
+                        return (false, owner, nil)
+                    }
+                }
+            }
+            return (false, nil, nil)
+        }
+
+        let head = bus.headCell
+        let dRow = bus.direction.rowDelta
+        let dCol = bus.direction.colDelta
+        var r = head.row + dRow
+        var c = head.col + dCol
+
+        while r >= 0 && r < rows && c >= 0 && c < cols {
+            let flatIdx = r * cols + c
+            let barrierIdx = closedBarrierByCell[flatIdx]
+            if barrierIdx >= 0 {
+                return (false, nil, barriers[barrierIdx])
+            }
+            if isSolidCell[flatIdx] {
+                return (false, nil, nil)
+            }
+            let ownerIdx = busByCell[flatIdx]
+            if ownerIdx >= 0 {
+                let owner = buses[ownerIdx]
+                if owner.id != bus.id && !ignoringBusIDs.contains(owner.id) {
+                    return (false, owner, nil)
+                }
+            }
+            r += dRow
+            c += dCol
+        }
+
+        return (true, nil, nil)
+    }
+}
+
+/// Pure, deterministic gameplay rules shared between `GameViewModel` and `LevelGenerator.verifySolvableWithoutBoosters`
+/// so simulation and runtime play never drift out of sync.
+enum LotGameplayRules {
+
+    /// Normalizes any in-flight `.departing` -> `.departed` and `.drivingToBay` -> `.inBay` states
+    /// so saved/undone/interrupted boards never stall. Returns the count of newly settled departures.
+    @discardableResult
+    static func normalizeInFlightStates(
+        buses: inout [Bus],
+        holdingBays: inout [UUID?]
+    ) -> Int {
+        var extraDeparted = 0
+        for idx in buses.indices {
+            switch buses[idx].state {
+            case .departing(let bayIdx):
+                buses[idx].state = .departed
+                extraDeparted += 1
+                if bayIdx >= 0 && bayIdx < holdingBays.count && holdingBays[bayIdx] == buses[idx].id {
+                    holdingBays[bayIdx] = nil
+                }
+            case .drivingToBay(let bayIdx):
+                buses[idx].state = .inBay(bayIndex: bayIdx)
+                if bayIdx >= 0 && bayIdx < holdingBays.count {
+                    holdingBays[bayIdx] = buses[idx].id
+                }
+            default:
+                break
+            }
+        }
+        return extraDeparted
+    }
+
+    /// Promotes any underground `.inLot` bus (`layer > 0`) to `layer = 0` once no surface `.inLot` bus overlaps its cells.
+    @discardableResult
+    static func promoteUncoveredUndergroundBuses(buses: inout [Bus]) -> Set<UUID> {
+        let hasUnderground = buses.contains { $0.state == .inLot && $0.layer > 0 }
+        guard hasUnderground else { return [] }
+
+        var surfaceOccupiedCells = Set<GridCoord>()
+        for bus in buses where bus.state == .inLot && bus.layer == 0 {
+            surfaceOccupiedCells.formUnion(bus.cells)
+        }
+
+        var surfacedIDs = Set<UUID>()
+        for idx in buses.indices where buses[idx].state == .inLot && buses[idx].layer > 0 {
+            if !buses[idx].cells.contains(where: { surfaceOccupiedCells.contains($0) }) {
+                buses[idx].layer = 0
+                surfacedIDs.insert(buses[idx].id)
+            }
+        }
+        return surfacedIDs
+    }
+
+    /// Spawns the next queued bus from each Garage Tunnel whose spawn cells are clear of occupying lot buses.
+    @discardableResult
+    static func spawnReadyTunnelBuses(
+        buses: inout [Bus],
+        tunnels: inout [GarageTunnel],
+        surfaceOnlyOverlapCheck: Bool = true
+    ) -> Set<UUID> {
+        let hasQueued = tunnels.contains { !$0.queuedBuses.isEmpty }
+        guard hasQueued else { return [] }
+
+        var occupiedCells = Set<GridCoord>()
+        for bus in buses where bus.state == .inLot && (!surfaceOnlyOverlapCheck || bus.layer == 0) {
+            occupiedCells.formUnion(bus.cells)
+        }
+
+        var spawnedTunnelIDs = Set<UUID>()
+        for tIdx in tunnels.indices where !tunnels[tIdx].queuedBuses.isEmpty {
+            var nextBus = tunnels[tIdx].queuedBuses[0]
+            if !nextBus.cells.contains(where: { occupiedCells.contains($0) }) {
+                tunnels[tIdx].queuedBuses.removeFirst()
+                nextBus.state = .inLot
+                nextBus.layer = 0
+                buses.append(nextBus)
+                occupiedCells.formUnion(nextBus.cells)
+                spawnedTunnelIDs.insert(tunnels[tIdx].id)
+            }
+        }
+        return spawnedTunnelIDs
+    }
+
+    /// Returns the currently reachable passenger colors respecting the active queue and Strict Boarding Gate window.
+    static func reachablePassengerColors(
+        circlePassengers: [Passenger],
+        queues: [[Passenger]],
+        config: LevelConfig,
+        activeLineIndex: Int
+    ) -> Set<PassengerColor> {
+        if !circlePassengers.isEmpty {
+            if config.hasStrictBoardingGate {
+                let ordered = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
+                return Set(ordered.prefix(config.boardingGateWindow).map(\.color))
+            }
+            return Set(circlePassengers.map(\.color))
+        }
+        guard activeLineIndex < queues.count else { return [] }
+        let maxSearch = min(queues[activeLineIndex].count, config.boardingGateWindow)
+        var colors = Set<PassengerColor>()
+        for i in 0..<maxSearch {
+            colors.insert(queues[activeLineIndex][i].color)
+        }
+        return colors
+    }
+
+    /// Reloads open slots in the revolving circle from `queues` (Left Queue first, then Right Queue).
+    @discardableResult
+    static func refillOpenCircleSlots(
+        circlePassengers: inout [Passenger],
+        queues: inout [[Passenger]],
+        capacity: Int
+    ) -> Bool {
+        guard circlePassengers.count < capacity else { return false }
+
+        var slotUsed = Array(repeating: false, count: capacity)
+        for p in circlePassengers {
+            if let slot = p.circleSlot, slot >= 0 && slot < capacity {
+                slotUsed[slot] = true
+            }
+        }
+
+        var addedCount = 0
+        for slot in 0..<capacity where !slotUsed[slot] {
+            if let queueIdx = queues.indices.first(where: { !queues[$0].isEmpty }) {
+                var nextPassenger = queues[queueIdx].removeFirst()
+                nextPassenger.circleSlot = slot
+                circlePassengers.append(nextPassenger)
+                addedCount += 1
+            } else {
+                break
+            }
+        }
+        return addedCount > 0
+    }
+
+    /// Compacts remaining circle passengers forward toward slot `0` so Strict Boarding Gate rows stay contiguous.
+    static func compactCircleSlots(_ circlePassengers: inout [Passenger]) {
+        circlePassengers.sort { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
+        for idx in circlePassengers.indices {
+            circlePassengers[idx].circleSlot = idx
+        }
+    }
+
+    /// Locks any docked unassigned VIP Charter Wildcard Shuttle onto the first reachable passenger color,
+    /// swapping an equal-capacity single-color `.inLot` bus when available to preserve global seat parity.
+    @discardableResult
+    static func adoptWildcardColors(
+        buses: inout [Bus],
+        dockedBusIndices: [Int],
+        circlePassengers: inout [Passenger],
+        queues: inout [[Passenger]],
+        config: LevelConfig,
+        orderIndexByID: [UUID: Int]
+    ) -> [PassengerColor] {
+        var adoptedColors: [PassengerColor] = []
+
+        for idx in dockedBusIndices {
+            guard case .inBay = buses[idx].state, buses[idx].isUnassignedWildcard else { continue }
+
+            let targetColor: PassengerColor?
+            if !circlePassengers.isEmpty {
+                let ordered = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
+                let reachable = config.hasStrictBoardingGate
+                    ? Array(ordered.prefix(config.boardingGateWindow))
+                    : ordered
+                targetColor = reachable.first?.color ?? ordered.first?.color
+            } else {
+                targetColor = queues.first?.first?.color ?? queues.dropFirst().first?.first?.color
+            }
+
+            guard let adoptedColor = targetColor else { continue }
+            let oldColor = buses[idx].color
+            if adoptedColor != oldColor {
+                var bestSwapIdx: Int?
+                var bestOrderIdx = -2
+                let neededCap = buses[idx].capacity
+                for otherIdx in buses.indices where otherIdx != idx {
+                    let other = buses[otherIdx]
+                    guard other.state == .inLot,
+                          other.color == adoptedColor,
+                          !other.isWildcard,
+                          other.secondaryColor == nil,
+                          other.capacity == neededCap,
+                          other.totalBoardedCount == 0 else {
+                        continue
+                    }
+                    let orderVal = orderIndexByID[other.id] ?? -1
+                    if bestSwapIdx == nil || orderVal > bestOrderIdx {
+                        bestOrderIdx = orderVal
+                        bestSwapIdx = otherIdx
+                    }
+                }
+
+                if let swapIdx = bestSwapIdx {
+                    buses[swapIdx].color = oldColor
+                } else {
+                    // Preserve exact global seat-to-passenger parity by recoloring `capacity / 3` waiting
+                    // `oldColor` passengers to `adoptedColor` starting from the off-screen back of the queues.
+                    var triadsRemaining = max(1, buses[idx].capacity / LevelConfig.groupBatchSize)
+                    for qIdx in stride(from: queues.count - 1, through: 0, by: -1) where triadsRemaining > 0 {
+                        for pIdx in stride(from: queues[qIdx].count - 1, through: 0, by: -1) where triadsRemaining > 0 {
+                            if queues[qIdx][pIdx].color == oldColor {
+                                queues[qIdx][pIdx].color = adoptedColor
+                                triadsRemaining -= 1
+                            }
+                        }
+                    }
+                    if triadsRemaining > 0 {
+                        let descCircleIndices = circlePassengers.indices.sorted {
+                            (circlePassengers[$0].circleSlot ?? -1) > (circlePassengers[$1].circleSlot ?? -1)
+                        }
+                        for cIdx in descCircleIndices where triadsRemaining > 0 {
+                            if circlePassengers[cIdx].color == oldColor {
+                                circlePassengers[cIdx].color = adoptedColor
+                                triadsRemaining -= 1
+                            }
+                        }
+                    }
+                }
+            }
+
+            buses[idx].color = adoptedColor
+            buses[idx].hasAdoptedWildcardColor = true
+            adoptedColors.append(adoptedColor)
+        }
+
+        return adoptedColors
+    }
+
+    /// Returns true if a docked bus is full OR has boarded at least 1 group and zero passengers of its
+    /// accepted color(s) remain anywhere in the circle or side queues (parity safety net for wildcards).
+    static func isBusReadyToDepart(
+        _ bus: Bus,
+        circlePassengers: [Passenger],
+        queues: [[Passenger]]
+    ) -> Bool {
+        if bus.isFull { return true }
+        guard bus.totalBoardedCount > 0 && !bus.isUnassignedWildcard else { return false }
+        if circlePassengers.contains(where: { bus.acceptsColor($0.color) }) { return false }
+        return !queues.contains { line in
+            line.contains { bus.acceptsColor($0.color) }
+        }
+    }
+
+    /// Boards one 3-passenger triad of `passengerColor` into the appropriate primary or secondary cabin of `bus`.
+    static func applyBoardedTriad(of passengerColor: PassengerColor, to bus: inout Bus) {
+        if passengerColor == bus.color && bus.boardedCount < bus.primaryCapacity {
+            bus.boardedCount += LevelConfig.groupBatchSize
+        } else if let sec = bus.secondaryColor,
+                  passengerColor == sec && bus.secondaryBoardedCount < bus.secondaryCapacity {
+            bus.secondaryBoardedCount += LevelConfig.groupBatchSize
+        }
+    }
+}

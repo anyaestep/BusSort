@@ -16,6 +16,23 @@
 		A10000072B00000000000001 /* BusSortMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000172B00000000000001 /* BusSortMainView.swift */; };
 		A10000082B00000000000001 /* BusSortApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000182B00000000000001 /* BusSortApp.swift */; };
 		A10000092B00000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A100001A2B00000000000001 /* Assets.xcassets */; };
+		A10001012B00000000000001 /* ThemeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002012B00000000000001 /* ThemeModels.swift */; };
+		A10001022B00000000000001 /* LevelConfigModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002022B00000000000001 /* LevelConfigModels.swift */; };
+		A10001032B00000000000001 /* PersistenceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002032B00000000000001 /* PersistenceModels.swift */; };
+		A10001042B00000000000001 /* TactileFeedbackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002042B00000000000001 /* TactileFeedbackEngine.swift */; };
+		A10001052B00000000000001 /* GameStateTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002052B00000000000001 /* GameStateTypes.swift */; };
+		A10001062B00000000000001 /* LotGameplayRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002062B00000000000001 /* LotGameplayRules.swift */; };
+		A10001072B00000000000001 /* GameViewModel+Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002072B00000000000001 /* GameViewModel+Persistence.swift */; };
+		A10001082B00000000000001 /* GameViewModel+Boarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002082B00000000000001 /* GameViewModel+Boarding.swift */; };
+		A10001092B00000000000001 /* GameViewModel+Boosters.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002092B00000000000001 /* GameViewModel+Boosters.swift */; };
+		A100010A2B00000000000001 /* LevelGenerator+Features.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020A2B00000000000001 /* LevelGenerator+Features.swift */; };
+		A100010B2B00000000000001 /* LevelGenerator+QueuesAndVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020B2B00000000000001 /* LevelGenerator+QueuesAndVerification.swift */; };
+		A100010C2B00000000000001 /* BoardAnchors.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020C2B00000000000001 /* BoardAnchors.swift */; };
+		A100010D2B00000000000001 /* BusSpriteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020D2B00000000000001 /* BusSpriteViews.swift */; };
+		A100010E2B00000000000001 /* LotFeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020E2B00000000000001 /* LotFeatureViews.swift */; };
+		A100010F2B00000000000001 /* BusDrivingTransitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020F2B00000000000001 /* BusDrivingTransitView.swift */; };
+		A10001102B00000000000001 /* LevelAndSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002102B00000000000001 /* LevelAndSettingsSheet.swift */; };
+		A10001112B00000000000001 /* GameGuideSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002112B00000000000001 /* GameGuideSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +47,23 @@
 		A10000182B00000000000001 /* BusSortApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusSortApp.swift; sourceTree = "<group>"; };
 		A10000192B00000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A100001A2B00000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A10002012B00000000000001 /* ThemeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeModels.swift; sourceTree = "<group>"; };
+		A10002022B00000000000001 /* LevelConfigModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LevelConfigModels.swift; sourceTree = "<group>"; };
+		A10002032B00000000000001 /* PersistenceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistenceModels.swift; sourceTree = "<group>"; };
+		A10002042B00000000000001 /* TactileFeedbackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TactileFeedbackEngine.swift; sourceTree = "<group>"; };
+		A10002052B00000000000001 /* GameStateTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameStateTypes.swift; sourceTree = "<group>"; };
+		A10002062B00000000000001 /* LotGameplayRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotGameplayRules.swift; sourceTree = "<group>"; };
+		A10002072B00000000000001 /* GameViewModel+Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameViewModel+Persistence.swift"; sourceTree = "<group>"; };
+		A10002082B00000000000001 /* GameViewModel+Boarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameViewModel+Boarding.swift"; sourceTree = "<group>"; };
+		A10002092B00000000000001 /* GameViewModel+Boosters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameViewModel+Boosters.swift"; sourceTree = "<group>"; };
+		A100020A2B00000000000001 /* LevelGenerator+Features.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LevelGenerator+Features.swift"; sourceTree = "<group>"; };
+		A100020B2B00000000000001 /* LevelGenerator+QueuesAndVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LevelGenerator+QueuesAndVerification.swift"; sourceTree = "<group>"; };
+		A100020C2B00000000000001 /* BoardAnchors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardAnchors.swift; sourceTree = "<group>"; };
+		A100020D2B00000000000001 /* BusSpriteViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusSpriteViews.swift; sourceTree = "<group>"; };
+		A100020E2B00000000000001 /* LotFeatureViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotFeatureViews.swift; sourceTree = "<group>"; };
+		A100020F2B00000000000001 /* BusDrivingTransitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusDrivingTransitView.swift; sourceTree = "<group>"; };
+		A10002102B00000000000001 /* LevelAndSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LevelAndSettingsSheet.swift; sourceTree = "<group>"; };
+		A10002112B00000000000001 /* GameGuideSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameGuideSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,6 +110,9 @@
 			isa = PBXGroup;
 			children = (
 				A10000112B00000000000001 /* GameModels.swift */,
+				A10002012B00000000000001 /* ThemeModels.swift */,
+				A10002022B00000000000001 /* LevelConfigModels.swift */,
+				A10002032B00000000000001 /* PersistenceModels.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -83,8 +120,16 @@
 		A10000342B00000000000001 /* Engine */ = {
 			isa = PBXGroup;
 			children = (
+				A10002042B00000000000001 /* TactileFeedbackEngine.swift */,
+				A10002052B00000000000001 /* GameStateTypes.swift */,
+				A10002062B00000000000001 /* LotGameplayRules.swift */,
 				A10000122B00000000000001 /* LevelGenerator.swift */,
+				A100020A2B00000000000001 /* LevelGenerator+Features.swift */,
+				A100020B2B00000000000001 /* LevelGenerator+QueuesAndVerification.swift */,
 				A10000132B00000000000001 /* GameViewModel.swift */,
+				A10002072B00000000000001 /* GameViewModel+Persistence.swift */,
+				A10002082B00000000000001 /* GameViewModel+Boarding.swift */,
+				A10002092B00000000000001 /* GameViewModel+Boosters.swift */,
 			);
 			path = Engine;
 			sourceTree = "<group>";
@@ -108,6 +153,12 @@
 		A10000372B00000000000001 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				A100020C2B00000000000001 /* BoardAnchors.swift */,
+				A100020D2B00000000000001 /* BusSpriteViews.swift */,
+				A100020E2B00000000000001 /* LotFeatureViews.swift */,
+				A100020F2B00000000000001 /* BusDrivingTransitView.swift */,
+				A10002102B00000000000001 /* LevelAndSettingsSheet.swift */,
+				A10002112B00000000000001 /* GameGuideSheet.swift */,
 				A10000142B00000000000001 /* StationQueuesView.swift */,
 				A10000152B00000000000001 /* HoldingBaysView.swift */,
 				A10000162B00000000000001 /* ParkingLotGridView.swift */,
@@ -181,8 +232,25 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000012B00000000000001 /* GameModels.swift in Sources */,
+				A10001012B00000000000001 /* ThemeModels.swift in Sources */,
+				A10001022B00000000000001 /* LevelConfigModels.swift in Sources */,
+				A10001032B00000000000001 /* PersistenceModels.swift in Sources */,
+				A10001042B00000000000001 /* TactileFeedbackEngine.swift in Sources */,
+				A10001052B00000000000001 /* GameStateTypes.swift in Sources */,
+				A10001062B00000000000001 /* LotGameplayRules.swift in Sources */,
 				A10000022B00000000000001 /* LevelGenerator.swift in Sources */,
+				A100010A2B00000000000001 /* LevelGenerator+Features.swift in Sources */,
+				A100010B2B00000000000001 /* LevelGenerator+QueuesAndVerification.swift in Sources */,
 				A10000032B00000000000001 /* GameViewModel.swift in Sources */,
+				A10001072B00000000000001 /* GameViewModel+Persistence.swift in Sources */,
+				A10001082B00000000000001 /* GameViewModel+Boarding.swift in Sources */,
+				A10001092B00000000000001 /* GameViewModel+Boosters.swift in Sources */,
+				A100010C2B00000000000001 /* BoardAnchors.swift in Sources */,
+				A100010D2B00000000000001 /* BusSpriteViews.swift in Sources */,
+				A100010E2B00000000000001 /* LotFeatureViews.swift in Sources */,
+				A100010F2B00000000000001 /* BusDrivingTransitView.swift in Sources */,
+				A10001102B00000000000001 /* LevelAndSettingsSheet.swift in Sources */,
+				A10001112B00000000000001 /* GameGuideSheet.swift in Sources */,
 				A10000042B00000000000001 /* StationQueuesView.swift in Sources */,
 				A10000052B00000000000001 /* HoldingBaysView.swift in Sources */,
 				A10000062B00000000000001 /* ParkingLotGridView.swift in Sources */,

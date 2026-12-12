@@ -88,7 +88,7 @@ public struct HoldingBaysView: View {
 
             // Longest bus in THIS level determines stall height; single uniform `bayScale` scales thickness & length identically
             let longestCellsInLevel = CGFloat(
-                buses.map { Bus.gridLength(forCapacity: $0.capacity) }.max() ?? 4
+                buses.isEmpty ? 4 : buses.reduce(2) { max($0, Bus.gridLength(forCapacity: $1.capacity)) }
             )
             let rawBusThickness = Self.gridBusWidth(for: cellSize)
             let rawMaxBusLen = max(24, longestCellsInLevel * cellSize - 2.6)
@@ -130,6 +130,9 @@ public struct HoldingBaysView: View {
             let cardLeft = cardInset + 18.0
             let cardRight = w - cardInset - 18.0
 
+            // Build single-pass lookup for docked buses instead of O(N) scanning per bay
+            let bayBusByID = buildBayBusLookup()
+
             ZStack {
                 // 1. Clean matte architectural terminal dock card
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -145,7 +148,7 @@ public struct HoldingBaysView: View {
                 // 2. Fixed `-35°` Open-Rear Echelon Bays (VIP + Regular Bays)
                 ForEach(holdingBays.indices, id: \.self) { bayIdx in
                     let cx = firstBayX + CGFloat(bayIdx) * slotPitch
-                    let busInBay = busForBay(bayIdx)
+                    let busInBay: Bus? = holdingBays[bayIdx].flatMap { bayBusByID[$0] }
                     let isReceivingPassenger = activeEvents.contains { $0.toBayIndex == bayIdx }
                     let isLastEmptyRegularBay = isDangerLowBays && bayIdx > 0 && busInBay == nil
                     let bayTurboColor: PassengerColor? = (bayIdx == turboBayIndex && bayIdx > 0) ? turboBayColor : nil
@@ -288,11 +291,15 @@ public struct HoldingBaysView: View {
         }
     }
 
-    private func busForBay(_ bayIndex: Int) -> Bus? {
-        guard bayIndex < holdingBays.count, let id = holdingBays[bayIndex] else {
-            return nil
+    private func buildBayBusLookup() -> [UUID: Bus] {
+        let bayIDs = Set(holdingBays.compactMap { $0 })
+        guard !bayIDs.isEmpty else { return [:] }
+        var result: [UUID: Bus] = [:]
+        result.reserveCapacity(bayIDs.count)
+        for bus in buses where bayIDs.contains(bus.id) {
+            result[bus.id] = bus
         }
-        return buses.first(where: { $0.id == id })
+        return result
     }
 }
 

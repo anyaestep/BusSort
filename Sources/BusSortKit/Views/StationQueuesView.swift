@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Renders the compact Top Station Zone with the 24-passenger Central Carousel (loads 1st) and Left/Right Queues (load 2nd & 3rd):
-/// - Strictly separates `circlePassengers` (the 24 passengers in the circle) from `queues[0]` (Left Queue) and `queues[1]` (Right Queue).
-/// - While `circlePassengers` is non-empty, ONLY the circle is active and drains visibly from 24 down to 0 while the queues wait.
-/// - Once the circle is empty, the Left Queue becomes active and drains, followed by the Right Queue.
+/// Renders the compact Top Station Zone with the 28-row Central Carousel (loads 1st) and Left/Right Queues (load 2nd & 3rd):
+/// - Strictly separates `circlePassengers` (passengers in the circle) from `queues[0]` (Left Queue) and `queues[1]` (Right Queue).
+/// - While `circlePassengers` is non-empty, the circle drains first while open slots continuously refill from Left Queue, then Right Queue.
+/// - Isolates the 30Hz `TimelineView` strictly to the revolving carousel pawns so static promenade chutes, feeder rows, and HUD stay untouched.
 public struct StationQueuesView: View {
     public let circlePassengers: [Passenger]
     public let queues: [[Passenger]]
@@ -77,379 +77,234 @@ public struct StationQueuesView: View {
         queues.indices.contains(1) ? queues[1] : []
     }
 
-    /// Left stream passengers waiting in the Left chute (untouched until the Circle is completely empty!).
-    private var leftFeederPassengers: [Passenger] {
-        Array(leftPassengers.prefix(Self.sideChuteVisibleGroups))
-    }
-
-    /// Right stream passengers waiting in the Right chute (untouched until Circle and Left Queue are empty!).
-    private var rightFeederPassengers: [Passenger] {
-        Array(rightPassengers.prefix(Self.sideChuteVisibleGroups))
-    }
-
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let timeSeconds = timeline.date.timeIntervalSinceReferenceDate
-            let speedRadiansPerSec = isFeverMode ? 0.44 : 0.24
-            let revolvingAngle = timeSeconds * speedRadiansPerSec
+        GeometryReader { geo in
+            let w = max(280, geo.size.width)
+            let h = max(130, geo.size.height)
 
-            GeometryReader { geo in
-                let w = max(280, geo.size.width)
-                let h = max(130, geo.size.height)
+            // Plush, right-sized roundabout promenade: clear gap below HUD pill, compact inner island,
+            // visible boarding chevron above the dock, and lush flush-packed beaded-chain density.
+            let hudY: CGFloat = 16.0
+            let topClearance: CGFloat = 39.0
+            let bottomClearance: CGFloat = 9.0
+            let availableCircleHeight = max(84.0, h - topClearance - bottomClearance)
+            let outerRadius = min(w * 0.198, availableCircleHeight * 0.50)
+            let trackThickness = max(26.5, outerRadius * 0.46)
+            let innerRadius = outerRadius - trackThickness
+            let circleRadius = (outerRadius + innerRadius) * 0.5
+            // Carousel 3-abreast row fills ~96% of the recessed trough cleanly (plump, zero overflow)
+            let figureSize = trackThickness * 0.96
+            // Side feeder lanes are ~84% of the hero circle's track width for clear visual hierarchy
+            let chuteThickness = trackThickness * 0.84
+            let chuteFigureSize = chuteThickness * 0.96
 
-                // Plush, right-sized roundabout promenade: clear gap below HUD pill, compact inner island,
-                // visible boarding chevron above the dock, and lush flush-packed beaded-chain density.
-                let hudY: CGFloat = 16.0
-                let topClearance: CGFloat = 39.0
-                let bottomClearance: CGFloat = 9.0
-                let availableCircleHeight = max(84.0, h - topClearance - bottomClearance)
-                let outerRadius = min(w * 0.198, availableCircleHeight * 0.50)
-                let trackThickness = max(26.5, outerRadius * 0.46)
-                let innerRadius = outerRadius - trackThickness
-                let circleRadius = (outerRadius + innerRadius) * 0.5
-                // Carousel 3-abreast row fills ~96% of the recessed trough cleanly (plump, zero overflow)
-                let figureSize = trackThickness * 0.96
-                // Side feeder lanes are ~84% of the hero circle's track width for clear visual hierarchy
-                let chuteThickness = trackThickness * 0.84
-                let chuteFigureSize = chuteThickness * 0.96
+            let circleCenter = CGPoint(
+                x: w * 0.50,
+                y: topClearance + availableCircleHeight * 0.50
+            )
 
-                let circleCenter = CGPoint(
-                    x: w * 0.50,
-                    y: topClearance + availableCircleHeight * 0.50
-                )
+            // Compute chute samples once per layout geometry outside the 30Hz TimelineView
+            let leftSamples = Self.buildInvertedSideChuteSamples(
+                width: w,
+                height: h,
+                circleCenter: circleCenter,
+                outerRadius: outerRadius,
+                figureSize: chuteFigureSize,
+                isLeft: true,
+                count: Self.sideChuteVisibleGroups
+            )
+            let rightSamples = Self.buildInvertedSideChuteSamples(
+                width: w,
+                height: h,
+                circleCenter: circleCenter,
+                outerRadius: outerRadius,
+                figureSize: chuteFigureSize,
+                isLeft: false,
+                count: Self.sideChuteVisibleGroups
+            )
 
-                let leftSamples = Self.buildInvertedSideChuteSamples(
-                    width: w,
-                    height: h,
+            let isLeftActive = !leftPassengers.isEmpty
+            let isRightActive = leftPassengers.isEmpty && !rightPassengers.isEmpty
+            let indicatorY = max(hudY + 26, h * 0.34)
+            let totalWaitingCount = (circlePassengers.count + leftPassengers.count + rightPassengers.count) * LevelConfig.groupBatchSize
+
+            ZStack {
+                // 1. Recessed white-rimmed promenade trough + inner island (static relative to revolving clock)
+                PromenadeTroughView(
                     circleCenter: circleCenter,
                     outerRadius: outerRadius,
-                    figureSize: chuteFigureSize,
-                    isLeft: true,
-                    count: Self.sideChuteVisibleGroups
+                    innerRadius: innerRadius,
+                    circleRadius: circleRadius,
+                    trackThickness: trackThickness,
+                    chuteThickness: chuteThickness,
+                    hasStrictBoardingGate: hasStrictBoardingGate,
+                    boardingGateWindow: boardingGateWindow,
+                    worldTheme: worldTheme,
+                    layoutArchetype: layoutArchetype,
+                    totalWaitingCount: totalWaitingCount
                 )
-                let rightSamples = Self.buildInvertedSideChuteSamples(
-                    width: w,
-                    height: h,
+
+                // 2. Left & Right Feeder Chute 3-Abreast Rows (static relative to revolving clock)
+                FeederChutePawnsLayer(
+                    passengers: Array(leftPassengers.prefix(Self.sideChuteVisibleGroups)),
+                    samples: leftSamples,
+                    figureSize: chuteFigureSize
+                )
+
+                FeederChutePawnsLayer(
+                    passengers: Array(rightPassengers.prefix(Self.sideChuteVisibleGroups)),
+                    samples: rightSamples,
+                    figureSize: chuteFigureSize
+                )
+
+                // 3. Central Revolving Carousel Pawns — isolated inside its own 30Hz TimelineView (paused on Strict Gate levels)
+                RevolvingCarouselPawnsLayer(
+                    circlePassengers: circlePassengers,
+                    activeBayColors: activeBayColors,
                     circleCenter: circleCenter,
-                    outerRadius: outerRadius,
-                    figureSize: chuteFigureSize,
-                    isLeft: false,
-                    count: Self.sideChuteVisibleGroups
+                    circleRadius: circleRadius,
+                    figureSize: figureSize,
+                    isFeverMode: isFeverMode,
+                    hasStrictBoardingGate: hasStrictBoardingGate,
+                    boardingGateWindow: boardingGateWindow
                 )
+                .zIndex(300)
 
-                let isLeftActive = !leftPassengers.isEmpty
-                let isRightActive = leftPassengers.isEmpty && !rightPassengers.isEmpty
-                let pulsePhase = 0.5 + 0.5 * sin(timeSeconds * 5.5)
-
-                ZStack {
-                    // 1. Recessed white-rimmed promenade trough (circle + feeder chutes) for crisp figure-ground pop
-                    ZStack {
-                        let troughFloor = Color(red: 0.34, green: 0.39, blue: 0.48).opacity(0.28)
-                        // A. Crisp white raised rim lip underneath
-                        InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: true)
-                            .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: chuteThickness + 4.0, lineCap: .round, lineJoin: .round))
-                        InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: false)
-                            .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: chuteThickness + 4.0, lineCap: .round, lineJoin: .round))
-                        Circle()
-                            .stroke(Color.white.opacity(0.95), lineWidth: trackThickness + 4.0)
-                            .frame(width: circleRadius * 2, height: circleRadius * 2)
-                            .position(circleCenter)
-                            .shadow(color: Theme.ambientShadow.opacity(1.2), radius: 5, y: 2)
-
-                        // B. Recessed cool-slate trough floor so vibrant 3D clay blocks pop cleanly
-                        InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: true)
-                            .stroke(troughFloor, style: StrokeStyle(lineWidth: chuteThickness, lineCap: .round, lineJoin: .round))
-                        InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: false)
-                            .stroke(troughFloor, style: StrokeStyle(lineWidth: chuteThickness, lineCap: .round, lineJoin: .round))
-                        Circle()
-                            .stroke(troughFloor, lineWidth: trackThickness)
-                            .frame(width: circleRadius * 2, height: circleRadius * 2)
-                            .position(circleCenter)
-
-                        // C. Boarding gate arch & downward chevron at 6 o'clock pointing straight into the dock
-                        if hasStrictBoardingGate {
-                            // Unmistakable glowing gold Boarding Zone arc framing the exact 6-row bottom gate!
-                            let gateFrac = CGFloat(boardingGateWindow) / CGFloat(Self.revolvingCircleCapacity)
-                            let startTrim = max(0.0, 0.25 - gateFrac * 0.52)
-                            let endTrim = min(1.0, 0.25 + gateFrac * 0.52)
-                            Circle()
-                                .trim(from: startTrim, to: endTrim)
-                                .stroke(Theme.gold, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                                .frame(width: outerRadius * 2 + 2.5, height: outerRadius * 2 + 2.5)
-                                .shadow(color: Theme.gold.opacity(0.65), radius: 5)
-                                .position(circleCenter)
-                            Circle()
-                                .trim(from: startTrim, to: endTrim)
-                                .stroke(Theme.gold.opacity(0.90), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                                .frame(width: innerRadius * 2 - 1.0, height: innerRadius * 2 - 1.0)
-                                .position(circleCenter)
-
-                            HStack(spacing: 2.5) {
-                                Text("GATE")
-                                    .font(.system(size: 6.5, weight: .black, design: .rounded))
-                                    .tracking(0.6)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 6.5, weight: .black))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Theme.gold))
-                            .shadow(color: Theme.gold.opacity(0.45), radius: 4, y: 1)
-                            .position(x: circleCenter.x, y: circleCenter.y + outerRadius + 4.5)
-                        } else {
-                            ZStack {
-                                Capsule()
-                                    .fill(Theme.card)
-                                    .frame(width: trackThickness * 0.85, height: 11)
-                                    .shadow(color: Theme.ambientShadow, radius: 3, y: 1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 7, weight: .black))
-                                    .foregroundStyle(Theme.accent)
-                            }
-                            .position(x: circleCenter.x, y: circleCenter.y + outerRadius + 4.0)
-                        }
-
-                        // D. Inner island: matches active district palette with a soft inner ring
-                        Circle()
-                            .fill(worldTheme.topGradientStart)
-                            .frame(width: max(22, innerRadius * 2 - 2), height: max(22, innerRadius * 2 - 2))
-                            .overlay(
-                                Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1)
-                            )
-                            .position(circleCenter)
-
-                        // E. Remaining passengers count in the island centre (triads * 3)
-                        VStack(spacing: 0) {
-                            Text("\((circlePassengers.count + leftPassengers.count + rightPassengers.count) * LevelConfig.groupBatchSize)")
-                                .font(.system(size: max(14, innerRadius * 0.42), weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(Theme.ink.opacity(0.75))
-                            Text("WAITING")
-                                .font(.system(size: max(7, innerRadius * 0.13), weight: .semibold, design: .rounded))
-                                .tracking(1.2)
-                                .foregroundStyle(Theme.inkSoft.opacity(0.8))
-                            HStack(spacing: 3) {
-                                Circle()
-                                    .fill(hasStrictBoardingGate ? Theme.gold : Self.badgeColor(for: layoutArchetype.difficultyBadge))
-                                    .frame(width: 5, height: 5)
-                                Text(hasStrictBoardingGate ? "GATE ONLY" : layoutArchetype.difficultyBadge.capitalized)
-                                    .font(.system(size: max(7.5, innerRadius * 0.14), weight: .bold, design: .rounded))
-                                    .foregroundStyle(hasStrictBoardingGate ? Color(red: 0.72, green: 0.44, blue: 0.02) : Self.badgeColor(for: layoutArchetype.difficultyBadge))
-                            }
-                            .padding(.top, 4)
-                        }
-                        .position(circleCenter)
-                    }
-
-                    // 2. Left Feeder Chute 3-Abreast Rows (aligned perpendicular across the chute, upright figures!)
-                    ForEach(Array(leftFeederPassengers.enumerated().reversed()), id: \.element.id) { idx, passenger in
-                        if idx < leftSamples.count {
-                            let sample = leftSamples[idx]
-                            CutePassengerPawnView(
-                                color: passenger.color,
-                                size: chuteFigureSize,
-                                isMatchingBay: false,
-                                counterRotation: -sample.normalAngle,
-                                isVIPRider: passenger.isVIPRider,
-                                vipMovesRemaining: passenger.vipMovesRemaining
-                            )
-                            .rotationEffect(sample.normalAngle)
-                            .position(sample.point)
-                            .zIndex(Double(100 - idx))
-                        }
-                    }
-
-                    // 3. Right Feeder Chute 3-Abreast Rows (aligned perpendicular across the chute, upright figures!)
-                    ForEach(Array(rightFeederPassengers.enumerated().reversed()), id: \.element.id) { idx, passenger in
-                        if idx < rightSamples.count {
-                            let sample = rightSamples[idx]
-                            CutePassengerPawnView(
-                                color: passenger.color,
-                                size: chuteFigureSize,
-                                isMatchingBay: false,
-                                counterRotation: -sample.normalAngle,
-                                isVIPRider: passenger.isVIPRider,
-                                vipMovesRemaining: passenger.vipMovesRemaining
-                            )
-                            .rotationEffect(sample.normalAngle)
-                            .position(sample.point)
-                            .zIndex(Double(100 - idx))
-                        }
-                    }
-
-                    // 3b. Subtle Active Queue Indicator Badges tucked cleanly above the horizontal wing chutes
-                    let indicatorY = max(hudY + 26, h * 0.34)
-                    QueueStatusIndicatorBadge(
-                        isActive: isLeftActive,
-                        isEmpty: leftPassengers.isEmpty,
-                        pulsePhase: pulsePhase
-                    )
+                // 3b. Active Queue Indicator Badges tucked cleanly above the horizontal wing chutes
+                QueueStatusIndicatorBadge(isActive: isLeftActive, isEmpty: leftPassengers.isEmpty)
                     .position(x: w * 0.16, y: indicatorY)
                     .zIndex(920)
 
-                    QueueStatusIndicatorBadge(
-                        isActive: isRightActive,
-                        isEmpty: rightPassengers.isEmpty,
-                        pulsePhase: pulsePhase
-                    )
+                QueueStatusIndicatorBadge(isActive: isRightActive, isEmpty: rightPassengers.isEmpty)
                     .position(x: w * 0.84, y: indicatorY)
                     .zIndex(920)
 
-                    // 4. Central Revolving Carousel Plump 3D Clay Passengers (Stable Slot Angles!)
-                    let slotCount = Self.revolvingCircleCapacity
-                    ForEach(Array(circlePassengers.enumerated()), id: \.element.id) { fallbackIdx, passenger in
-                        let slotIdx = passenger.circleSlot ?? fallbackIdx
-                        let isInBoardingGate = !hasStrictBoardingGate || (slotIdx < boardingGateWindow)
-                        let stepRad = (2.0 * .pi) / Double(slotCount)
-                        // On Strict Gate Boss levels, anchor slots `0..<boardingGateWindow` symmetrically at 6 o'clock (no spinning away!)
-                        // On normal levels (Option A), the whole circle spins happily and 100% of rows always board!
-                        let theta: Double = hasStrictBoardingGate
-                            ? (.pi / 2.0) + (Double(slotIdx) - Double(boardingGateWindow - 1) * 0.5) * stepRad
-                            : (.pi / 2.0) + Double(slotIdx) * stepRad + revolvingAngle
-                        let px = circleCenter.x + circleRadius * CGFloat(cos(theta))
-                        let py = circleCenter.y + circleRadius * CGFloat(sin(theta))
-                        let matchesBay = isInBoardingGate && activeBayColors.contains(passenger.color)
-
-                        let rowAngle = Angle(radians: theta)
-                        CutePassengerPawnView(
-                            color: passenger.color,
-                            size: figureSize,
-                            isMatchingBay: matchesBay,
-                            counterRotation: -rowAngle,
-                            isVIPRider: passenger.isVIPRider,
-                            vipMovesRemaining: passenger.vipMovesRemaining
-                        )
-                        .saturation(isInBoardingGate ? 1.0 : 0.88)
-                        .opacity(isInBoardingGate ? 1.0 : 0.55)
-                        .rotationEffect(rowAngle)
-                        .position(x: px, y: py)
-                        .zIndex(isInBoardingGate ? (400.0 + Double(py)) : (250.0 + Double(py)))
-                    }
-
-                    // 5. Responsive Top HUD Row (Restart + Sound + Guide `?` | Level Pill | Coins + Menu)
-                    HStack(spacing: 6) {
-                        HStack(spacing: 5) {
-                            Button(action: onRestart) {
-                                GlossyTopCircleIconButton(systemName: "arrow.counterclockwise", diameter: 28)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button(action: onToggleSound) {
-                                GlossyTopCircleIconButton(systemName: isSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill", diameter: 28)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button(action: onOpenGuide) {
-                                GlossyTopCircleIconButton(systemName: "questionmark", diameter: 28)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .fixedSize()
-
-                        Spacer(minLength: 4)
-
-                        Button(action: onOpenLevelPicker) {
-                            HStack(alignment: .center, spacing: 5) {
-                                Text("Level \(levelNumber)")
-                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.78)
-                                if isZenMode {
-                                    HStack(spacing: 2) {
-                                        Image(systemName: "leaf.fill")
-                                            .font(.system(size: 7.5, weight: .bold))
-                                        Text("ZEN")
-                                            .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                                            .tracking(0.4)
-                                    }
-                                    .foregroundStyle(Theme.positive)
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(Theme.positive.opacity(0.15)))
-                                    .fixedSize()
-                                } else {
-                                    Text(layoutArchetype.title)
-                                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                                        .foregroundStyle(Theme.inkSoft)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.72)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Theme.card.opacity(0.92)))
-                            .overlay(Capsule().strokeBorder(Theme.slotEdge.opacity(0.8), lineWidth: 0.8))
-                            .shadow(color: Theme.ambientShadow, radius: 4, y: 1.5)
-                        }
-                        .buttonStyle(.plain)
-                        .layoutPriority(1)
-
-                        Spacer(minLength: 4)
-
-                        HStack(spacing: 5) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "circle.fill")
-                                    .font(.system(size: 7))
-                                    .foregroundStyle(Theme.gold)
-                                Text("\(coins)")
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4.5)
-                            .background(Capsule().fill(Theme.card.opacity(0.94)))
-                            .overlay(Capsule().strokeBorder(Theme.slotEdge.opacity(0.8), lineWidth: 0.8))
-                            .shadow(color: Theme.ambientShadow, radius: 4, y: 1.5)
-
-                            Button(action: onOpenLevels) {
-                                GlossyTopCircleIconButton(systemName: "line.3.horizontal", diameter: 28)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .fixedSize()
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(width: w, height: 32)
-                    .position(x: w * 0.50, y: hudY)
+                // 4. Responsive Top HUD Row (Restart + Sound + Guide `?` | Level Pill | Coins + Menu)
+                topHUDRow(width: w, hudY: hudY)
                     .zIndex(950)
 
-                    // Invisible 6-o'clock gate anchor reporter in Board coordinates
-                    Color.clear
-                        .frame(width: 2, height: 2)
-                        .background(
-                            GeometryReader { gateGeo in
-                                Color.clear.preference(
-                                    key: BoardAnchorsPreferenceKey.self,
-                                    value: BoardAnchors(
-                                        gatePoint: CGPoint(
-                                            x: gateGeo.frame(in: .named("BusSortBoard")).midX,
-                                            y: gateGeo.frame(in: .named("BusSortBoard")).midY
-                                        )
+                // 5. Invisible 6-o'clock gate anchor reporter in Board coordinates
+                Color.clear
+                    .frame(width: 2, height: 2)
+                    .background(
+                        GeometryReader { gateGeo in
+                            Color.clear.preference(
+                                key: BoardAnchorsPreferenceKey.self,
+                                value: BoardAnchors(
+                                    gatePoint: CGPoint(
+                                        x: gateGeo.frame(in: .named("BusSortBoard")).midX,
+                                        y: gateGeo.frame(in: .named("BusSortBoard")).midY
                                     )
                                 )
-                            }
-                        )
-                        .position(x: circleCenter.x, y: circleCenter.y + outerRadius + 4.0)
-                        .allowsHitTesting(false)
-                }
+                            )
+                        }
+                    )
+                    .position(x: circleCenter.x, y: circleCenter.y + outerRadius + 4.0)
+                    .allowsHitTesting(false)
             }
         }
+    }
+
+    private func topHUDRow(width w: CGFloat, hudY: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Button(action: onRestart) {
+                    GlossyTopCircleIconButton(systemName: "arrow.counterclockwise", diameter: 28)
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onToggleSound) {
+                    GlossyTopCircleIconButton(systemName: isSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill", diameter: 28)
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onOpenGuide) {
+                    GlossyTopCircleIconButton(systemName: "questionmark", diameter: 28)
+                }
+                .buttonStyle(.plain)
+            }
+            .fixedSize()
+
+            Spacer(minLength: 4)
+
+            Button(action: onOpenLevelPicker) {
+                HStack(alignment: .center, spacing: 5) {
+                    Text("Level \(levelNumber)")
+                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    if isZenMode {
+                        HStack(spacing: 2) {
+                            Image(systemName: "leaf.fill")
+                                .font(.system(size: 7.5, weight: .bold))
+                            Text("ZEN")
+                                .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                                .tracking(0.4)
+                        }
+                        .foregroundStyle(Theme.positive)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Theme.positive.opacity(0.15)))
+                        .fixedSize()
+                    } else {
+                        Text(layoutArchetype.title)
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.inkSoft)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Theme.card.opacity(0.92)))
+                .overlay(Capsule().strokeBorder(Theme.slotEdge.opacity(0.8), lineWidth: 0.8))
+                .shadow(color: Theme.ambientShadow, radius: 4, y: 1.5)
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                HStack(spacing: 3) {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 7))
+                        .foregroundStyle(Theme.gold)
+                    Text("\(coins)")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4.5)
+                .background(Capsule().fill(Theme.card.opacity(0.94)))
+                .overlay(Capsule().strokeBorder(Theme.slotEdge.opacity(0.8), lineWidth: 0.8))
+                .shadow(color: Theme.ambientShadow, radius: 4, y: 1.5)
+
+                Button(action: onOpenLevels) {
+                    GlossyTopCircleIconButton(systemName: "line.3.horizontal", diameter: 28)
+                }
+                .buttonStyle(.plain)
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .frame(width: w, height: 32)
+        .position(x: w * 0.50, y: hudY)
     }
 
     // MARK: - Non-Overlapping Side Chute Path & Sampling
 
     fileprivate static func badgeColor(for badge: String) -> Color {
         switch badge {
-        case "WARMUP": return Color(red: 0.36, green: 0.74, blue: 0.52)
-        case "NORMAL": return Color(red: 0.40, green: 0.62, blue: 0.92)
-        case "MEDIUM": return Color(red: 0.96, green: 0.66, blue: 0.30)
+        case "WARMUP":      return Color(red: 0.36, green: 0.74, blue: 0.52)
+        case "NORMAL":      return Color(red: 0.40, green: 0.62, blue: 0.92)
+        case "MEDIUM":      return Color(red: 0.96, green: 0.66, blue: 0.30)
         case "CHALLENGING": return Color(red: 0.86, green: 0.46, blue: 0.70)
-        case "HARD SPIKE": return Color(red: 0.92, green: 0.38, blue: 0.40)
-        default: return Color(red: 0.56, green: 0.36, blue: 0.86)
+        case "HARD SPIKE":  return Color(red: 0.92, green: 0.38, blue: 0.40)
+        default:            return Color(red: 0.56, green: 0.36, blue: 0.86)
         }
     }
 
@@ -458,14 +313,13 @@ public struct StationQueuesView: View {
         let normalAngle: Angle
     }
 
-    fileprivate static func invertedChutePoint(
-        t: CGFloat,
+    fileprivate static func invertedChuteControlPoints(
         width w: CGFloat,
         height h: CGFloat,
         circleCenter: CGPoint,
         outerRadius: CGFloat,
         isLeft: Bool
-    ) -> CGPoint {
+    ) -> (p0: CGPoint, p1: CGPoint, p2: CGPoint, p3: CGPoint) {
         // Horizontal wing promenade: enters gracefully from the left/right edges well below the top HUD bar
         // so feeder passengers NEVER collide with Restart, Sound, Coins, or Menu buttons!
         let attachAngle: CGFloat = isLeft ? (.pi * 0.88) : (.pi * 0.12)
@@ -487,17 +341,7 @@ public struct StationQueuesView: View {
             x: isLeft ? -10.0 : (w + 10.0),
             y: entryY
         )
-
-        let u = 1.0 - t
-        let x = u * u * u * p0.x
-            + 3 * u * u * t * p1.x
-            + 3 * u * t * t * p2.x
-            + t * t * t * p3.x
-        let y = u * u * u * p0.y
-            + 3 * u * u * t * p1.y
-            + 3 * u * t * t * p2.y
-            + t * t * t * p3.y
-        return CGPoint(x: x, y: y)
+        return (p0, p1, p2, p3)
     }
 
     private static func buildInvertedSideChuteSamples(
@@ -509,19 +353,27 @@ public struct StationQueuesView: View {
         isLeft: Bool,
         count: Int
     ) -> [ChuteSample] {
+        let ctrl = invertedChuteControlPoints(
+            width: w,
+            height: h,
+            circleCenter: circleCenter,
+            outerRadius: outerRadius,
+            isLeft: isLeft
+        )
         let fineSteps = 220
         var pts: [CGPoint] = []
+        pts.reserveCapacity(fineSteps + 1)
         var cumLen: [CGFloat] = [0]
+        cumLen.reserveCapacity(fineSteps + 1)
 
         for i in 0...fineSteps {
             let t = CGFloat(i) / CGFloat(fineSteps)
-            let p = invertedChutePoint(
-                t: t,
-                width: w,
-                height: h,
-                circleCenter: circleCenter,
-                outerRadius: outerRadius,
-                isLeft: isLeft
+            let u = 1.0 - t
+            let u2 = u * u
+            let t2 = t * t
+            let p = CGPoint(
+                x: u2 * u * ctrl.p0.x + 3 * u2 * t * ctrl.p1.x + 3 * u * t2 * ctrl.p2.x + t2 * t * ctrl.p3.x,
+                y: u2 * u * ctrl.p0.y + 3 * u2 * t * ctrl.p1.y + 3 * u * t2 * ctrl.p2.y + t2 * t * ctrl.p3.y
             )
             pts.append(p)
             if i > 0 {
@@ -547,12 +399,13 @@ public struct StationQueuesView: View {
         let stepPitch = min(figureSize * 0.34, usableLen / CGFloat(max(1, min(count, 28))))
 
         var samples: [ChuteSample] = []
+        samples.reserveCapacity(count)
+        var segIdx = 0
         for k in 0..<count {
             let targetS = safeStartS + CGFloat(k) * stepPitch
             if targetS > totalLen {
                 break
             }
-            var segIdx = 0
             while segIdx + 1 < cumLen.count && cumLen[segIdx + 1] < targetS {
                 segIdx += 1
             }
@@ -575,30 +428,215 @@ public struct StationQueuesView: View {
     }
 }
 
+/// Static promenade background: white-rimmed circular trough, feeder chutes, boarding gate arch, and central waiting counter.
+private struct PromenadeTroughView: View {
+    let circleCenter: CGPoint
+    let outerRadius: CGFloat
+    let innerRadius: CGFloat
+    let circleRadius: CGFloat
+    let trackThickness: CGFloat
+    let chuteThickness: CGFloat
+    let hasStrictBoardingGate: Bool
+    let boardingGateWindow: Int
+    let worldTheme: WorldTheme
+    let layoutArchetype: LevelLayoutArchetype
+    let totalWaitingCount: Int
+
+    var body: some View {
+        let troughFloor = Color(red: 0.34, green: 0.39, blue: 0.48).opacity(0.28)
+        let badgeClr = StationQueuesView.badgeColor(for: layoutArchetype.difficultyBadge)
+
+        ZStack {
+            // A. Crisp white raised rim lip underneath
+            InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: true)
+                .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: chuteThickness + 4.0, lineCap: .round, lineJoin: .round))
+            InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: false)
+                .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: chuteThickness + 4.0, lineCap: .round, lineJoin: .round))
+            Circle()
+                .stroke(Color.white.opacity(0.95), lineWidth: trackThickness + 4.0)
+                .frame(width: circleRadius * 2, height: circleRadius * 2)
+                .position(circleCenter)
+                .shadow(color: Theme.ambientShadow.opacity(1.2), radius: 5, y: 2)
+
+            // B. Recessed cool-slate trough floor so vibrant 3D clay blocks pop cleanly
+            InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: true)
+                .stroke(troughFloor, style: StrokeStyle(lineWidth: chuteThickness, lineCap: .round, lineJoin: .round))
+            InvertedSideChuteShape(circleCenter: circleCenter, outerRadius: outerRadius, isLeft: false)
+                .stroke(troughFloor, style: StrokeStyle(lineWidth: chuteThickness, lineCap: .round, lineJoin: .round))
+            Circle()
+                .stroke(troughFloor, lineWidth: trackThickness)
+                .frame(width: circleRadius * 2, height: circleRadius * 2)
+                .position(circleCenter)
+
+            // C. Boarding gate arch & downward chevron at 6 o'clock pointing straight into the dock
+            if hasStrictBoardingGate {
+                let gateFrac = CGFloat(boardingGateWindow) / CGFloat(StationQueuesView.revolvingCircleCapacity)
+                let startTrim = max(0.0, 0.25 - gateFrac * 0.52)
+                let endTrim = min(1.0, 0.25 + gateFrac * 0.52)
+                Circle()
+                    .trim(from: startTrim, to: endTrim)
+                    .stroke(Theme.gold, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .frame(width: outerRadius * 2 + 2.5, height: outerRadius * 2 + 2.5)
+                    .shadow(color: Theme.gold.opacity(0.65), radius: 5)
+                    .position(circleCenter)
+                Circle()
+                    .trim(from: startTrim, to: endTrim)
+                    .stroke(Theme.gold.opacity(0.90), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .frame(width: innerRadius * 2 - 1.0, height: innerRadius * 2 - 1.0)
+                    .position(circleCenter)
+
+                HStack(spacing: 2.5) {
+                    Text("GATE")
+                        .font(.system(size: 6.5, weight: .black, design: .rounded))
+                        .tracking(0.6)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 6.5, weight: .black))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Theme.gold))
+                .shadow(color: Theme.gold.opacity(0.45), radius: 4, y: 1)
+                .position(x: circleCenter.x, y: circleCenter.y + outerRadius + 4.5)
+            } else {
+                ZStack {
+                    Capsule()
+                        .fill(Theme.card)
+                        .frame(width: trackThickness * 0.85, height: 11)
+                        .shadow(color: Theme.ambientShadow, radius: 3, y: 1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .black))
+                        .foregroundStyle(Theme.accent)
+                }
+                .position(x: circleCenter.x, y: circleCenter.y + outerRadius + 4.0)
+            }
+
+            // D. Inner island: matches active district palette with a soft inner ring
+            Circle()
+                .fill(worldTheme.topGradientStart)
+                .frame(width: max(22, innerRadius * 2 - 2), height: max(22, innerRadius * 2 - 2))
+                .overlay(
+                    Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1)
+                )
+                .position(circleCenter)
+
+            // E. Remaining passengers count in the island centre (triads * 3)
+            VStack(spacing: 0) {
+                Text("\(totalWaitingCount)")
+                    .font(.system(size: max(14, innerRadius * 0.42), weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink.opacity(0.75))
+                Text("WAITING")
+                    .font(.system(size: max(7, innerRadius * 0.13), weight: .semibold, design: .rounded))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.inkSoft.opacity(0.8))
+                HStack(spacing: 3) {
+                    Circle()
+                        .fill(hasStrictBoardingGate ? Theme.gold : badgeClr)
+                        .frame(width: 5, height: 5)
+                    Text(hasStrictBoardingGate ? "GATE ONLY" : layoutArchetype.difficultyBadge.capitalized)
+                        .font(.system(size: max(7.5, innerRadius * 0.14), weight: .bold, design: .rounded))
+                        .foregroundStyle(hasStrictBoardingGate ? Color(red: 0.72, green: 0.44, blue: 0.02) : badgeClr)
+                }
+                .padding(.top, 4)
+            }
+            .position(circleCenter)
+        }
+    }
+}
+
+/// Static feeder chute rows positioned along precomputed chute samples.
+private struct FeederChutePawnsLayer: View {
+    let passengers: [Passenger]
+    let samples: [StationQueuesView.ChuteSample]
+    let figureSize: CGFloat
+
+    var body: some View {
+        ForEach(Array(passengers.enumerated().reversed()), id: \.element.id) { idx, passenger in
+            if idx < samples.count {
+                let sample = samples[idx]
+                CutePassengerPawnView(
+                    color: passenger.color,
+                    size: figureSize,
+                    isMatchingBay: false,
+                    counterRotation: -sample.normalAngle,
+                    isVIPRider: passenger.isVIPRider,
+                    vipMovesRemaining: passenger.vipMovesRemaining
+                )
+                .rotationEffect(sample.normalAngle)
+                .position(sample.point)
+                .zIndex(Double(100 - idx))
+            }
+        }
+    }
+}
+
+/// Isolated 30Hz animated carousel ring for `circlePassengers` (paused automatically on Strict Boarding Gate levels).
+private struct RevolvingCarouselPawnsLayer: View {
+    let circlePassengers: [Passenger]
+    let activeBayColors: Set<PassengerColor>
+    let circleCenter: CGPoint
+    let circleRadius: CGFloat
+    let figureSize: CGFloat
+    let isFeverMode: Bool
+    let hasStrictBoardingGate: Bool
+    let boardingGateWindow: Int
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: hasStrictBoardingGate)) { timeline in
+            let timeSeconds = timeline.date.timeIntervalSinceReferenceDate
+            let speedRadiansPerSec = isFeverMode ? 0.44 : 0.24
+            let revolvingAngle = timeSeconds * speedRadiansPerSec
+            let slotCount = StationQueuesView.revolvingCircleCapacity
+            let stepRad = (2.0 * .pi) / Double(slotCount)
+
+            ZStack {
+                ForEach(Array(circlePassengers.enumerated()), id: \.element.id) { fallbackIdx, passenger in
+                    let slotIdx = passenger.circleSlot ?? fallbackIdx
+                    let isInBoardingGate = !hasStrictBoardingGate || (slotIdx < boardingGateWindow)
+                    let theta: Double = hasStrictBoardingGate
+                        ? (.pi / 2.0) + (Double(slotIdx) - Double(boardingGateWindow - 1) * 0.5) * stepRad
+                        : (.pi / 2.0) + Double(slotIdx) * stepRad + revolvingAngle
+                    let px = circleCenter.x + circleRadius * CGFloat(cos(theta))
+                    let py = circleCenter.y + circleRadius * CGFloat(sin(theta))
+                    let matchesBay = isInBoardingGate && activeBayColors.contains(passenger.color)
+                    let rowAngle = Angle(radians: theta)
+
+                    CutePassengerPawnView(
+                        color: passenger.color,
+                        size: figureSize,
+                        isMatchingBay: matchesBay,
+                        counterRotation: -rowAngle,
+                        isVIPRider: passenger.isVIPRider,
+                        vipMovesRemaining: passenger.vipMovesRemaining
+                    )
+                    .saturation(isInBoardingGate ? 1.0 : 0.88)
+                    .opacity(isInBoardingGate ? 1.0 : 0.55)
+                    .rotationEffect(rowAngle)
+                    .position(x: px, y: py)
+                    .zIndex(isInBoardingGate ? (400.0 + Double(py)) : (250.0 + Double(py)))
+                }
+            }
+        }
+    }
+}
+
 private struct InvertedSideChuteShape: Shape {
     let circleCenter: CGPoint
     let outerRadius: CGFloat
     let isLeft: Bool
 
     func path(in rect: CGRect) -> Path {
+        let ctrl = StationQueuesView.invertedChuteControlPoints(
+            width: rect.width,
+            height: rect.height,
+            circleCenter: circleCenter,
+            outerRadius: outerRadius,
+            isLeft: isLeft
+        )
         var path = Path()
-        let steps = 60
-        for i in 0...steps {
-            let t = CGFloat(i) / CGFloat(steps)
-            let pt = StationQueuesView.invertedChutePoint(
-                t: t,
-                width: rect.width,
-                height: rect.height,
-                circleCenter: circleCenter,
-                outerRadius: outerRadius,
-                isLeft: isLeft
-            )
-            if i == 0 {
-                path.move(to: pt)
-            } else {
-                path.addLine(to: pt)
-            }
-        }
+        path.move(to: ctrl.p0)
+        path.addCurve(to: ctrl.p3, control1: ctrl.p1, control2: ctrl.p2)
         return path
     }
 }
@@ -775,18 +813,23 @@ private struct GlossyTopCircleIconButton: View {
     }
 }
 
-/// Quiet queue status chip: a colored dot + label. Active = accent dot that breathes; idle = faint.
+/// Quiet queue status chip: a colored dot + label. Active = breathing accent dot; idle = faint.
 private struct QueueStatusIndicatorBadge: View {
     let isActive: Bool
     let isEmpty: Bool
-    let pulsePhase: Double
+
+    @State private var pulsing: Bool = false
 
     var body: some View {
         HStack(spacing: 4) {
             Circle()
                 .fill(isEmpty ? Theme.inkFaint : (isActive ? Theme.positive : Theme.inkFaint))
                 .frame(width: 6, height: 6)
-                .scaleEffect(isActive ? 0.85 + CGFloat(pulsePhase) * 0.3 : 1.0)
+                .scaleEffect(isActive ? (pulsing ? 1.15 : 0.85) : 1.0)
+                .animation(
+                    isActive ? .easeInOut(duration: 0.57).repeatForever(autoreverses: true) : .default,
+                    value: pulsing
+                )
             Text(isEmpty ? "DONE" : (isActive ? "NEXT" : "WAIT"))
                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                 .tracking(0.8)
@@ -795,5 +838,11 @@ private struct QueueStatusIndicatorBadge: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3.5)
         .background(Capsule().fill(Theme.card.opacity(isActive ? 0.95 : 0.6)))
+        .onAppear {
+            if isActive { pulsing = true }
+        }
+        .onChange(of: isActive) { _, active in
+            pulsing = active
+        }
     }
 }

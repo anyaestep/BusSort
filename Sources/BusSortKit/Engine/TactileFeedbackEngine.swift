@@ -1,0 +1,144 @@
+import Foundation
+import AVFoundation
+#if os(iOS)
+import UIKit
+#endif
+
+/// Procedural pentatonic marimba sound + iPhone Taptic Engine feedback engine (zero external assets).
+/// Respects iOS silent switch via `.ambient` audio session and mixes cleanly with user music.
+@MainActor
+public final class TactileFeedbackEngine {
+    public static let shared = TactileFeedbackEngine()
+
+    public var isEnabled: Bool = true
+
+    private let engine = AVAudioEngine()
+    private let playerNode = AVAudioPlayerNode()
+    private let sampleRate: Double = 44_100
+    private var isPlayerAttached = false
+    private var isEngineStarted = false
+    private var format: AVAudioFormat?
+
+    // Warm C-major pentatonic marimba scale across 2 octaves
+    private let pentatonicHz: [Double] = [
+        523.25, 587.33, 659.25, 783.99, 880.00,
+        1046.50, 1174.66, 1318.51, 1567.98, 1760.00
+    ]
+
+    #if os(iOS)
+    private let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
+    private let notificationHaptic = UINotificationFeedbackGenerator()
+    #endif
+
+    private init() {}
+
+    private func ensureAudioReady() {
+        guard !isEngineStarted else { return }
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
+        self.format = fmt
+        if !isPlayerAttached {
+            engine.attach(playerNode)
+            engine.connect(playerNode, to: engine.mainMixerNode, format: fmt)
+            engine.mainMixerNode.outputVolume = 0.35
+            isPlayerAttached = true
+        }
+        do {
+            try engine.start()
+            playerNode.play()
+            isEngineStarted = true
+        } catch {
+            isEngineStarted = false
+        }
+    }
+
+    private func playTone(frequencies: [Double], duration: Double, amplitude: Float = 0.22, harmonicMix: Double = 0.18) {
+        guard isEnabled else { return }
+        ensureAudioReady()
+        guard isEngineStarted, let fmt = format else { return }
+
+        let frameCount = AVAudioFrameCount(max(64, Int(sampleRate * duration)))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frameCount) else { return }
+        buffer.frameLength = frameCount
+        guard let channel = buffer.floatChannelData?[0] else { return }
+
+        let norm = 1.0 / Double(max(1, frequencies.count))
+        for i in 0..<Int(frameCount) {
+            let t = Double(i) / sampleRate
+            // Fast 4ms wooden attack + warm exponential marimba decay
+            let attack = min(1.0, t / 0.004)
+            let decay = exp(-t * (6.5 / max(0.06, duration)))
+            let env = attack * decay
+
+            var sample = 0.0
+            for hz in frequencies {
+                let fund = sin(2.0 * .pi * hz * t)
+                let overtone = sin(2.0 * .pi * (hz * 2.0) * t) * harmonicMix * exp(-t * 18.0)
+                sample += (fund + overtone) * norm
+            }
+            channel[i] = Float(sample * env) * amplitude
+        }
+
+        playerNode.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+    }
+
+    public func playBusTap() {
+        #if os(iOS)
+        lightImpact.impactOccurred(intensity: 0.75)
+        #endif
+        playTone(frequencies: [392.0, 523.25], duration: 0.075, amplitude: 0.16, harmonicMix: 0.12)
+    }
+
+    public func playPassengerBoard(stepIndex: Int) {
+        #if os(iOS)
+        lightImpact.impactOccurred(intensity: 0.45)
+        #endif
+        let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
+        playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
+    }
+
+    public func playBusDepart() {
+        #if os(iOS)
+        notificationHaptic.notificationOccurred(.success)
+        #endif
+        playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
+    }
+
+    public func playBlocked() {
+        #if os(iOS)
+        notificationHaptic.notificationOccurred(.warning)
+        #endif
+        playTone(frequencies: [145.0, 118.0], duration: 0.11, amplitude: 0.22, harmonicMix: 0.08)
+    }
+
+    public func playBooster() {
+        #if os(iOS)
+        mediumImpact.impactOccurred(intensity: 0.85)
+        #endif
+        playTone(frequencies: [659.25, 987.77], duration: 0.20, amplitude: 0.20, harmonicMix: 0.20)
+    }
+
+    public func playLevelWin() {
+        #if os(iOS)
+        notificationHaptic.notificationOccurred(.success)
+        #endif
+        let notes: [Double] = [523.25, 659.25, 783.99, 1046.50]
+        for (i, hz) in notes.enumerated() {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(i) * 95_000_000)
+                self.playTone(frequencies: [hz, hz * 1.5], duration: 0.34, amplitude: 0.22, harmonicMix: 0.18)
+            }
+        }
+    }
+
+    public func playLevelLose() {
+        #if os(iOS)
+        notificationHaptic.notificationOccurred(.error)
+        #endif
+        playTone(frequencies: [293.66, 261.63], duration: 0.32, amplitude: 0.18, harmonicMix: 0.08)
+    }
+}

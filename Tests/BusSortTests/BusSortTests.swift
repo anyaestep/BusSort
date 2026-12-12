@@ -1370,4 +1370,69 @@ struct BusSortTests {
         #expect(decodedLevel.buses[0].layer == 0)
         #expect(decodedLevel.buses[0].linkedGroupID == nil)
     }
+
+    @Test("VIP Airlifting one bus of a Linked Tandem Pair and then Undoing restores linkedGroupID on both buses")
+    @MainActor
+    func testVIPAirliftLinkedTandemUndoRestoresCouplingOnBothBuses() {
+        let groupID = UUID()
+        let tandemA = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 4), GridCoord(row: 5, col: 4)],
+            linkedGroupID: groupID
+        )
+        let tandemB = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 4, col: 5), GridCoord(row: 5, col: 5)],
+            linkedGroupID: groupID
+        )
+        let config = LevelConfig(
+            levelNumber: 45,
+            gridRows: 16,
+            gridCols: 16,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [tandemA, tandemB],
+            circlePassengers: [
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 0)
+            ],
+            queues: [[], []],
+            solutionOrder: [tandemA.id, tandemB.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 45, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Activate VIP Airlift and airlift tandemA into VIP bay 0
+        vm.activateBooster(.vipAirlift)
+        #expect(vm.isVIPAirliftModeActive == true)
+        #expect(vm.tapBus(tandemA.id) == true)
+        #expect(vm.holdingBays[0] == tandemA.id)
+        #expect(vm.bus(for: tandemA.id)?.state == .inBay(bayIndex: 0))
+        #expect(vm.bus(for: tandemA.id)?.linkedGroupID == nil)
+        #expect(vm.bus(for: tandemB.id)?.state == .inLot)
+        #expect(vm.bus(for: tandemB.id)?.linkedGroupID == nil)
+
+        // Undo / Tow Back must restore linkedGroupID on BOTH tandemA and tandemB
+        #expect(vm.canUndo == true)
+        vm.activateBooster(.undoTow)
+        #expect(vm.holdingBays[0] == nil)
+        #expect(vm.bus(for: tandemA.id)?.state == .inLot)
+        #expect(vm.bus(for: tandemB.id)?.state == .inLot)
+        #expect(vm.bus(for: tandemA.id)?.linkedGroupID == groupID)
+        #expect(vm.bus(for: tandemB.id)?.linkedGroupID == groupID)
+
+        // Tapping tandemA now dispatches the restored pair together into regular bays 1 & 2
+        #expect(vm.tapBus(tandemA.id) == true)
+        #expect(vm.bus(for: tandemA.id)?.state == .inBay(bayIndex: 1))
+        #expect(vm.bus(for: tandemB.id)?.state == .inBay(bayIndex: 2))
+    }
 }

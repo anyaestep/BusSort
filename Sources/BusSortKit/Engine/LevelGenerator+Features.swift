@@ -1,0 +1,723 @@
+import Foundation
+
+extension LevelGenerator {
+
+    // MARK: - Step 1b: Garage Tunnels (Levels 28+)
+
+    /// Places 1–3 Garage Tunnels on static obstacle or safe empty cells, treating every tunnel `coord`
+    /// as a solid wall so no surface bus ever points permanently into a tunnel, and ensuring the
+    /// 2-cell spawn lane and its exit ray are deadlock-free.
+    static func placeGarageTunnels(
+        config: LevelConfig,
+        surfaceBuses: [Bus],
+        obstacleSet: inout Set<GridCoord>,
+        solutionOrder: [UUID],
+        rng: inout SeededRandomGenerator
+    ) -> [GarageTunnel] {
+        guard config.levelNumber >= 28 else { return [] }
+        let targetTunnels = min(3, 1 + (config.levelNumber - 28) / 20)
+        let rows = config.gridRows
+        let cols = config.gridCols
+
+        let surfaceStepByID = Dictionary(uniqueKeysWithValues: solutionOrder.enumerated().map { ($1, $0) })
+        var surfaceExitRays: [UUID: Set<GridCoord>] = [:]
+        var allSurfaceRayUnion = Set<GridCoord>()
+        var surfaceOccupied = Set<GridCoord>()
+        for bus in surfaceBuses {
+            surfaceOccupied.formUnion(bus.cells)
+            let ray = Set(exitRayCells(from: bus.headCell, direction: bus.direction, rows: rows, cols: cols))
+            surfaceExitRays[bus.id] = ray
+            allSurfaceRayUnion.formUnion(ray)
+        }
+
+        var tunnels: [GarageTunnel] = []
+        var tunnelCoords = Set<GridCoord>()
+        var tunnelSpawnCells = Set<GridCoord>()
+        var tunnelExitRays = Set<GridCoord>()
+        var staticSolidCells = obstacleSet
+
+        func tryPlaceTunnel(at coord: GridCoord, fromObstacle: Bool) -> Bool {
+            guard !tunnelCoords.contains(coord),
+                  !tunnelSpawnCells.contains(coord),
+                  !tunnelExitRays.contains(coord) else {
+                return false
+            }
+            for dir in GridDirection.allCases.shuffled(using: &rng) {
+                let c1 = coord.step(dir)
+                let c2 = c1.step(dir)
+                guard c1.row >= 0 && c1.row < rows && c1.col >= 0 && c1.col < cols,
+                      c2.row >= 0 && c2.row < rows && c2.col >= 0 && c2.col < cols else {
+                    continue
+                }
+                guard !staticSolidCells.contains(c1),
+                      !staticSolidCells.contains(c2),
+                      !tunnelSpawnCells.contains(c1),
+                      !tunnelSpawnCells.contains(c2),
+                      !tunnelExitRays.contains(c1),
+                      !tunnelExitRays.contains(c2) else {
+                    continue
+                }
+
+                let ray = exitRayCells(from: c2, direction: dir, rows: rows, cols: cols)
+                guard ray.allSatisfy({ !staticSolidCells.contains($0) && !tunnelSpawnCells.contains($0) && !tunnelCoords.contains($0) }) else {
+                    continue
+                }
+
+                // Guarantee deadlock freedom: once the last surface bus covering `spawnSet` departs,
+                // the spawned tunnel bus must not block any remaining surface bus's exit ray.
+                let spawnSet: Set<GridCoord> = [c1, c2]
+                let lastCoverStep = surfaceBuses
+                    .filter { $0.cells.contains(where: { spawnSet.contains($0) }) }
+                    .compactMap { surfaceStepByID[$0.id] }
+                    .max() ?? -1
+
+                let blocksLaterSurfaceBus = surfaceBuses.contains { bus in
+                    guard let step = surfaceStepByID[bus.id], step > lastCoverStep else { return false }
+                    let bRay = surfaceExitRays[bus.id] ?? []
+                    return bRay.contains(c1) || bRay.contains(c2)
+                }
+                if blocksLaterSurfaceBus { continue }
+
+                if fromObstacle {
+                    obstacleSet.remove(coord)
+                }
+                tunnelCoords.insert(coord)
+                staticSolidCells.insert(coord)
+                tunnelSpawnCells.insert(c1)
+                tunnelSpawnCells.insert(c2)
+                tunnelExitRays.formUnion(ray)
+
+                let spawnCells = [c2, c1]
+                let queuedBus1 = Bus(color: .crimson, capacity: 3, direction: dir, cells: spawnCells, layer: 0)
+                let queuedBus2 = Bus(color: .crimson, capacity: 3, direction: dir, cells: spawnCells, layer: 0)
+                tunnels.append(GarageTunnel(coord: coord, direction: dir, queuedBuses: [queuedBus1, queuedBus2]))
+                return true
+            }
+            return false
+        }
+
+        // Pass 1: Convert existing static obstacles (already guaranteed not to block any surface bus)
+        let obstacleCandidates = obstacleSet
+            .sorted { ($0.row, $0.col) < ($1.row, $1.col) }
+            .shuffled(using: &rng)
+        for coord in obstacleCandidates where tunnels.count < targetTunnels {
+            _ = tryPlaceTunnel(at: coord, fromObstacle: true)
+        }
+
+        // Pass 2: Fallback to safe unoccupied cells that lie outside every surface bus's exit ray
+        if tunnels.count < targetTunnels {
+            var freeCandidates: [GridCoord] = []
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let coord = GridCoord(row: r, col: c)
+                    if !surfaceOccupied.contains(coord) &&
+                        !staticSolidCells.contains(coord) &&
+                        !allSurfaceRayUnion.contains(coord) {
+                        freeCandidates.append(coord)
+                    }
+                }
+            }
+            freeCandidates.shuffle(using: &rng)
+            for coord in freeCandidates where tunnels.count < targetTunnels {
+                _ = tryPlaceTunnel(at: coord, fromObstacle: false)
+            }
+        }
+
+        return tunnels
+    }
+
+    // MARK: - Step 1c: Multi-Layer Underground Buses (Levels 35+)
+
+    /// Places 2–5 underground buses (`layer == 1`, length 2 or 3) beneath covering surface buses,
+    /// inserting each into `solutionOrder` strictly after its last covering surface bus at a
+    /// mathematically verified clear-exit step.
+    static func placeUndergroundBuses(
+        config: LevelConfig,
+        placedBuses: inout [Bus],
+        obstacleSet: Set<GridCoord>,
+        tunnels: [GarageTunnel],
+        solutionOrder: inout [UUID],
+        rng: inout SeededRandomGenerator
+    ) {
+        guard config.levelNumber >= 35 else { return }
+        let targetUnderground = min(5, 2 + (config.levelNumber - 35) / 15)
+        let rows = config.gridRows
+        let cols = config.gridCols
+
+        let tunnelCoords = Set(tunnels.map(\.coord))
+        let tunnelSpawnCells = Set(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
+        let staticBlocked = obstacleSet.union(tunnelCoords).union(tunnelSpawnCells)
+
+        var surfaceBusIdxAtCell = Array(repeating: -1, count: rows * cols)
+        var busByID: [UUID: Bus] = [:]
+        var rayByID: [UUID: Set<GridCoord>] = [:]
+        for (idx, bus) in placedBuses.enumerated() {
+            if bus.layer == 0 {
+                for cell in bus.cells where cell.row >= 0 && cell.row < rows && cell.col >= 0 && cell.col < cols {
+                    surfaceBusIdxAtCell[cell.row * cols + cell.col] = idx
+                }
+            }
+            busByID[bus.id] = bus
+            rayByID[bus.id] = Set(exitRayCells(from: bus.headCell, direction: bus.direction, rows: rows, cols: cols))
+        }
+
+        struct UndergroundCandidate {
+            let cells: [GridCoord]
+            let direction: GridDirection
+            let capacity: Int
+            let overlapSurfaceCount: Int
+        }
+
+        var candidates: [UndergroundCandidate] = []
+        for cap in [9, 3] {
+            let len = Bus.gridLength(forCapacity: cap)
+            for isHoriz in [true, false] {
+                let maxR = isHoriz ? (rows - 1) : (rows - len)
+                let maxC = isHoriz ? (cols - len) : (cols - 1)
+                guard maxR >= 0 && maxC >= 0 else { continue }
+                for r0 in 0...maxR {
+                    for c0 in 0...maxC {
+                        var seg: [GridCoord] = []
+                        seg.reserveCapacity(len)
+                        var valid = true
+                        var overlapCount = 0
+                        var seenOwnerA = -1
+                        var seenOwnerB = -1
+
+                        for k in 0..<len {
+                            let cell = isHoriz ? GridCoord(row: r0, col: c0 + k) : GridCoord(row: r0 + k, col: c0)
+                            if staticBlocked.contains(cell) {
+                                valid = false
+                                break
+                            }
+                            let owner = surfaceBusIdxAtCell[cell.row * cols + cell.col]
+                            if owner >= 0 && owner != seenOwnerA && owner != seenOwnerB {
+                                if seenOwnerA == -1 { seenOwnerA = owner }
+                                else if seenOwnerB == -1 { seenOwnerB = owner }
+                                overlapCount += 1
+                            }
+                            seg.append(cell)
+                        }
+                        guard valid && overlapCount >= 1 else { continue }
+
+                        let dirs: [GridDirection] = isHoriz ? [.left, .right] : [.up, .down]
+                        for dir in dirs {
+                            let ordered = (dir == .up || dir == .left) ? seg : seg.reversed()
+                            let ray = exitRayCells(from: ordered[0], direction: dir, rows: rows, cols: cols)
+                            if ray.allSatisfy({ !staticBlocked.contains($0) }) {
+                                candidates.append(UndergroundCandidate(
+                                    cells: ordered,
+                                    direction: dir,
+                                    capacity: cap,
+                                    overlapSurfaceCount: overlapCount
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Prefer multi-bus overlaps for rewarding reveals, randomized deterministically with `rng`
+        let multiOverlap = candidates.filter { $0.overlapSurfaceCount >= 2 }.shuffled(using: &rng)
+        let singleOverlap = candidates.filter { $0.overlapSurfaceCount == 1 }.shuffled(using: &rng)
+        let orderedCandidates = multiOverlap + singleOverlap
+
+        var undergroundOccupied = Set<GridCoord>()
+        var undergroundMeta: [(id: UUID, coverIdx: Int, solIdx: Int)] = []
+        var coverByUndergroundID: [UUID: Int] = [:]
+        var placedCount = 0
+
+        for cand in orderedCandidates where placedCount < targetUnderground {
+            guard cand.cells.allSatisfy({ !undergroundOccupied.contains($0) }) else { continue }
+            let candCellSet = Set(cand.cells)
+
+            // Find the maximum index in `solutionOrder` among all surface buses overlapping `cand.cells`
+            var lastCoverIdx: Int?
+            for (idx, busID) in solutionOrder.enumerated() {
+                if let bus = busByID[busID], bus.layer == 0, bus.cells.contains(where: { candCellSet.contains($0) }) {
+                    lastCoverIdx = idx
+                }
+            }
+            guard let coverIdx = lastCoverIdx else { continue }
+
+            let candRaySet = Set(exitRayCells(from: cand.cells[0], direction: cand.direction, rows: rows, cols: cols))
+
+            var chosenInsertIdx: Int?
+            for insertIdx in (coverIdx + 1)...solutionOrder.count {
+                // While sitting on the surface between `coverIdx + 1` and `insertIdx - 1`,
+                // this underground bus must not block any bus departing in that window.
+                if insertIdx > coverIdx + 1 {
+                    let prevID = solutionOrder[insertIdx - 1]
+                    if let prevRay = rayByID[prevID], candCellSet.contains(where: { prevRay.contains($0) }) {
+                        break
+                    }
+                }
+
+                // At `insertIdx`, check that our exit ray is clear of every remaining surface bus
+                // and every already-risen underground bus that departs at or after `insertIdx`.
+                var rayClear = true
+                for j in insertIdx..<solutionOrder.count {
+                    let otherID = solutionOrder[j]
+                    guard let other = busByID[otherID] else { continue }
+                    if other.layer == 0 {
+                        if other.cells.contains(where: { candRaySet.contains($0) }) {
+                            rayClear = false
+                            break
+                        }
+                    } else if let otherCover = coverByUndergroundID[otherID], otherCover < insertIdx {
+                        if other.cells.contains(where: { candRaySet.contains($0) }) {
+                            rayClear = false
+                            break
+                        }
+                    }
+                }
+
+                if rayClear {
+                    chosenInsertIdx = insertIdx
+                    break
+                }
+            }
+
+            guard let insertIdx = chosenInsertIdx else { continue }
+
+            let uBus = Bus(
+                color: .crimson,
+                capacity: cand.capacity,
+                direction: cand.direction,
+                cells: cand.cells,
+                layer: 1
+            )
+            placedBuses.append(uBus)
+            solutionOrder.insert(uBus.id, at: insertIdx)
+            undergroundOccupied.formUnion(cand.cells)
+            busByID[uBus.id] = uBus
+            rayByID[uBus.id] = candRaySet
+
+            for mIdx in undergroundMeta.indices {
+                if undergroundMeta[mIdx].coverIdx >= insertIdx {
+                    undergroundMeta[mIdx].coverIdx += 1
+                    coverByUndergroundID[undergroundMeta[mIdx].id] = undergroundMeta[mIdx].coverIdx
+                }
+                if undergroundMeta[mIdx].solIdx >= insertIdx {
+                    undergroundMeta[mIdx].solIdx += 1
+                }
+            }
+            undergroundMeta.append((id: uBus.id, coverIdx: coverIdx, solIdx: insertIdx))
+            coverByUndergroundID[uBus.id] = coverIdx
+            placedCount += 1
+        }
+    }
+
+    // MARK: - Step 2b: Linked Tandem Pairs (Levels 45+)
+
+    /// Pairs 1–3 orthogonally adjacent eligible surface buses that are simultaneously unblocked
+    /// along `solutionOrder` and assigns them a shared `linkedGroupID`.
+    static func assignLinkedTandemPairs(
+        config: LevelConfig,
+        buses: inout [Bus],
+        obstacleSet: Set<GridCoord>,
+        tunnels: [GarageTunnel],
+        solutionOrder: inout [UUID],
+        rng: inout SeededRandomGenerator
+    ) {
+        guard config.levelNumber >= 45 else { return }
+        let targetPairs = min(3, 1 + (config.levelNumber - 45) / 25)
+        let rows = config.gridRows
+        let cols = config.gridCols
+
+        func isEligible(_ bus: Bus) -> Bool {
+            bus.layer == 0 &&
+            !bus.isMystery &&
+            bus.lockRemaining == 0 &&
+            !bus.isWildcard &&
+            bus.secondaryColor == nil &&
+            bus.moveDeadline == nil &&
+            bus.linkedGroupID == nil
+        }
+
+        func areOrthogonallyAdjacent(_ a: Bus, _ b: Bus) -> Bool {
+            a.cells.contains { cA in
+                b.cells.contains { cB in cA.isOrthogonallyAdjacent(to: cB) }
+            }
+        }
+
+        var indexByID: [UUID: Int] = [:]
+        var rayByID: [UUID: Set<GridCoord>] = [:]
+        for (idx, bus) in buses.enumerated() {
+            indexByID[bus.id] = idx
+            rayByID[bus.id] = Set(exitRayCells(from: bus.headCell, direction: bus.direction, rows: rows, cols: cols))
+        }
+
+        var pairedCount = 0
+
+        // Pass 1: Adjacent steps in `solutionOrder` that are orthogonally adjacent and mutually non-blocking
+        if solutionOrder.count >= 2 {
+            let stepIndices = Array(0..<(solutionOrder.count - 1)).shuffled(using: &rng)
+            for k in stepIndices where pairedCount < targetPairs {
+                guard let idxA = indexByID[solutionOrder[k]],
+                      let idxB = indexByID[solutionOrder[k + 1]] else { continue }
+                let a = buses[idxA]
+                let b = buses[idxB]
+                guard isEligible(a), isEligible(b), areOrthogonallyAdjacent(a, b) else { continue }
+                let rayA = rayByID[a.id] ?? []
+                let rayB = rayByID[b.id] ?? []
+                guard !b.cells.contains(where: { rayA.contains($0) }),
+                      !a.cells.contains(where: { rayB.contains($0) }) else { continue }
+
+                let groupID = UUID()
+                buses[idxA].linkedGroupID = groupID
+                buses[idxB].linkedGroupID = groupID
+                pairedCount += 1
+            }
+        }
+
+        // Pass 2: Simulate `solutionOrder` incrementally with `FlatLotGrid` to find simultaneously unblocked pairs
+        if pairedCount < targetPairs {
+            var grid = FlatLotGrid(rows: rows, cols: cols)
+            for obs in obstacleSet { grid.markSolid(obs) }
+            for tunnel in tunnels { grid.markSolid(tunnel.coord) }
+
+            let undergroundCells = Set(buses.filter { $0.layer == 1 }.flatMap(\.cells))
+            let tunnelSpawnCells = Set(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
+            let sensitiveCells = undergroundCells.union(tunnelSpawnCells)
+
+            var departed = Set<UUID>()
+            for idx in buses.indices where buses[idx].layer == 0 {
+                grid.markBus(index: idx, busCells: buses[idx].cells)
+            }
+            var undergroundIndices = buses.indices.filter { buses[$0].layer == 1 }
+            // Track any underground buses already uncovered at start
+            var remainingUnderground: [Int] = []
+            for uIdx in undergroundIndices {
+                if buses[uIdx].cells.allSatisfy({ grid.value(row: $0.row, col: $0.col) < 0 }) {
+                    grid.markBus(index: uIdx, busCells: buses[uIdx].cells)
+                } else {
+                    remainingUnderground.append(uIdx)
+                }
+            }
+            undergroundIndices = remainingUnderground
+
+            var simStep = 0
+            while simStep < solutionOrder.count && pairedCount < targetPairs {
+                let busID = solutionOrder[simStep]
+                guard let idxA = indexByID[busID] else {
+                    departed.insert(busID)
+                    simStep += 1
+                    continue
+                }
+
+                // Promote any underground buses whose covering surface cells are now clear
+                var nextRemainingUnderground: [Int] = []
+                for uIdx in undergroundIndices {
+                    if !departed.contains(buses[uIdx].id) {
+                        if buses[uIdx].cells.allSatisfy({ grid.value(row: $0.row, col: $0.col) == FlatLotGrid.emptyCell }) {
+                            grid.markBus(index: uIdx, busCells: buses[uIdx].cells)
+                        } else {
+                            nextRemainingUnderground.append(uIdx)
+                        }
+                    }
+                }
+                undergroundIndices = nextRemainingUnderground
+
+                if isEligible(buses[idxA]) {
+                    let busA = buses[idxA]
+                    let rayA = rayByID[busA.id] ?? []
+                    let candidateBs = buses.indices.filter { idxB in
+                        guard idxB != idxA else { return false }
+                        let busB = buses[idxB]
+                        guard isEligible(busB),
+                              !departed.contains(busB.id),
+                              areOrthogonallyAdjacent(busA, busB) else { return false }
+                        let rayB = rayByID[busB.id] ?? []
+                        guard !busB.cells.contains(where: { rayA.contains($0) }),
+                              !busA.cells.contains(where: { rayB.contains($0) }) else { return false }
+                        // Keep underground rise timing and tunnel spawn timing invariant when reordering `busB`
+                        guard busB.cells.allSatisfy({ !sensitiveCells.contains($0) }) else { return false }
+                        return grid.isPathClear(for: busB, ignoringIndexA: idxB)
+                    }
+
+                    if let idxB = candidateBs.randomElement(using: &rng),
+                       let solIdxB = solutionOrder.firstIndex(of: buses[idxB].id),
+                       solIdxB > simStep {
+                        let movedID = solutionOrder.remove(at: solIdxB)
+                        solutionOrder.insert(movedID, at: simStep + 1)
+                        let groupID = UUID()
+                        buses[idxA].linkedGroupID = groupID
+                        buses[idxB].linkedGroupID = groupID
+                        pairedCount += 1
+                        departed.insert(busID)
+                        departed.insert(movedID)
+                        grid.clearBus(busCells: buses[idxA].cells)
+                        grid.clearBus(busCells: buses[idxB].cells)
+                        simStep += 2
+                        continue
+                    }
+                }
+
+                departed.insert(busID)
+                grid.clearBus(busCells: buses[idxA].cells)
+                simStep += 1
+            }
+        }
+    }
+
+    // MARK: - Step 2c: Color-Keyed Barriers (Levels 22+)
+
+    /// Places 1–3 Color-Keyed Barriers on empty cells that lie strictly on the exit ray of at least
+    /// one mid/late surface bus (`solStep >= 4`) and never block any early bus (`solStep < 4`),
+    /// keyed to an earlier non-wildcard, non-mystery surface bus's color.
+    static func placeColorBarriers(
+        config: LevelConfig,
+        buses: [Bus],
+        obstacleSet: Set<GridCoord>,
+        tunnels: [GarageTunnel],
+        solutionOrder: [UUID],
+        rng: inout SeededRandomGenerator
+    ) -> [ColorBarrier] {
+        guard config.levelNumber >= 22 else { return [] }
+        let targetBarriers = min(3, 1 + (config.levelNumber - 22) / 20)
+        let rows = config.gridRows
+        let cols = config.gridCols
+
+        let allBuses = buses + tunnels.flatMap(\.queuedBuses)
+        let stepByID = Dictionary(uniqueKeysWithValues: solutionOrder.enumerated().map { ($1, $0) })
+
+        var forbidden = obstacleSet
+        forbidden.formUnion(tunnels.map(\.coord))
+        forbidden.formUnion(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
+        for bus in buses {
+            forbidden.formUnion(bus.cells)
+        }
+
+        var blockersByCell: [GridCoord: [(step: Int, isSurface: Bool)]] = [:]
+        for bus in allBuses {
+            guard let step = stepByID[bus.id] else { continue }
+            for cell in exitRayCells(from: bus.headCell, direction: bus.direction, rows: rows, cols: cols) where !forbidden.contains(cell) {
+                blockersByCell[cell, default: []].append((step: step, isSurface: bus.layer == 0))
+            }
+        }
+
+        let eligibleCells = blockersByCell.compactMap { (coord, entries) -> (coord: GridCoord, earliestStep: Int)? in
+            guard entries.contains(where: { $0.isSurface && $0.step >= 4 }),
+                  !entries.contains(where: { $0.step < 4 }),
+                  let earliest = entries.map(\.step).min() else {
+                return nil
+            }
+            return (coord, earliest)
+        }.sorted { ($0.coord.row, $0.coord.col) < ($1.coord.row, $1.coord.col) }
+         .shuffled(using: &rng)
+
+        let surfaceKeyCandidates: [(step: Int, color: PassengerColor)] = buses.compactMap { bus in
+            guard bus.layer == 0,
+                  !bus.isWildcard,
+                  !bus.isMystery,
+                  bus.secondaryColor == nil,
+                  let step = stepByID[bus.id] else {
+                return nil
+            }
+            return (step, bus.color)
+        }
+
+        var barriers: [ColorBarrier] = []
+        var usedColors = Set<PassengerColor>()
+
+        for candidate in eligibleCells where barriers.count < targetBarriers {
+            let earlier = surfaceKeyCandidates.filter { $0.step < candidate.earliestStep }
+            let safelyEarlier = earlier.filter { $0.step <= candidate.earliestStep - 2 }
+            let pool = safelyEarlier.isEmpty ? earlier : safelyEarlier
+            guard !pool.isEmpty else { continue }
+
+            let distinctColorPool = pool.filter { !usedColors.contains($0.color) }
+            let chosen = (distinctColorPool.isEmpty ? pool : distinctColorPool).randomElement(using: &rng)!
+            barriers.append(ColorBarrier(coord: candidate.coord, color: chosen.color, isOpen: false))
+            usedColors.insert(chosen.color)
+        }
+
+        return barriers
+    }
+
+    // MARK: - Step 3: Intentional Color Assignment (1:1 Capacity-to-Length Fidelity)
+
+    static func assignColorsAndModifiers(
+        buses: inout [Bus],
+        tunnels: inout [GarageTunnel],
+        solutionOrder: [UUID],
+        config: LevelConfig,
+        rng: inout SeededRandomGenerator
+    ) {
+        // Split palette into vibrant Core Colors (up to 8) + Rare Specialty Colors (1 on L5–9, 2 on L10+)
+        let rareSlotCount: Int = config.levelNumber >= 10 ? 2 : (config.levelNumber >= 5 ? 1 : 0)
+        let coreCount = max(2, min(PassengerColor.cheerfulCoreOrder.count, config.colorCount - rareSlotCount))
+        let corePalette = Array(PassengerColor.cheerfulCoreOrder.prefix(coreCount))
+        let shuffledRares = PassengerColor.rareSpecialtyOrder.shuffled(using: &rng)
+        let rarePalette = Array(shuffledRares.prefix(rareSlotCount))
+
+        var indexByID: [UUID: Int] = [:]
+        indexByID.reserveCapacity(buses.count)
+        for (idx, bus) in buses.enumerated() {
+            indexByID[bus.id] = idx
+        }
+
+        let surfaceSteps: [Int] = solutionOrder.enumerated().compactMap { (step, busID) in
+            guard let idx = indexByID[busID], buses[idx].layer == 0 else { return nil }
+            return step
+        }
+
+        // Pre-pick 1–2 mid/deep solution positions for each Rare Color so they appear sparingly as exciting hunt targets
+        var rareAssignments: [Int: PassengerColor] = [:]
+        if !rarePalette.isEmpty && surfaceSteps.count >= 10 {
+            let minRareStep = max(4, solutionOrder.count / 5)
+            let maxRareStep = max(minRareStep + 1, solutionOrder.count - 2)
+            var candidateSteps = surfaceSteps.filter { $0 >= minRareStep && $0 < maxRareStep }.shuffled(using: &rng)
+            for rareColor in rarePalette {
+                let copies = surfaceSteps.count >= 24 ? 2 : 1
+                for _ in 0..<copies {
+                    if let chosenStep = candidateSteps.popLast() {
+                        rareAssignments[chosenStep] = rareColor
+                    }
+                }
+            }
+        }
+
+        // Pre-pick Mystery (?) bus steps starting Level 11+ (scales 2 -> 10 buses, never on opening 4 moves)
+        var mysterySteps: Set<Int> = []
+        if config.levelNumber >= 11 && surfaceSteps.count >= 10 {
+            let targetMystery = min(10, 2 + (config.levelNumber - 11))
+            let eligible = surfaceSteps.filter { $0 >= 4 }.shuffled(using: &rng)
+            mysterySteps = Set(eligible.prefix(targetMystery))
+        }
+
+        // Pre-pick Ice-Locked (🔒 N) bus steps starting Level 21+ (strictly placed at solStep >= lock + 3 for 100% solvability)
+        var lockAssignments: [Int: Int] = [:]
+        if config.lockedBusCount > 0 && surfaceSteps.count >= 12 {
+            let eligible = surfaceSteps.filter { $0 >= 6 }.shuffled(using: &rng)
+            var assigned = 0
+            for step in eligible where assigned < config.lockedBusCount {
+                let maxSafeLock = min(4, max(2, step - 3))
+                let lockVal = Int.random(in: 2...maxSafeLock, using: &rng)
+                // Don't stack Mystery + Ice-Lock on the exact same bus so each mechanic reads cleanly
+                mysterySteps.remove(step)
+                lockAssignments[step] = lockVal
+                assigned += 1
+            }
+        }
+
+        var colorBag: [PassengerColor] = []
+        var activeColor: PassengerColor = corePalette.first ?? .crimson
+        var colorRunRemaining = 0
+
+        for (solStep, busID) in solutionOrder.enumerated() {
+            guard let idx = indexByID[busID] else { continue }
+
+            // Strictly preserve 1:1 physical cell length -> capacity (`2->3, 3->9, 4->18, 5->27`)
+            buses[idx].capacity = Bus.capacity(forGridLength: buses[idx].cells.count)
+
+            if buses[idx].layer == 1 {
+                buses[idx].color = corePalette.randomElement(using: &rng) ?? .crimson
+                buses[idx].isMystery = false
+                buses[idx].lockRemaining = 0
+                buses[idx].secondaryColor = nil
+                buses[idx].secondaryBoardedCount = 0
+                buses[idx].moveDeadline = nil
+                buses[idx].isWildcard = false
+                buses[idx].hasAdoptedWildcardColor = false
+                continue
+            }
+
+            if let rareColor = rareAssignments[solStep] {
+                buses[idx].color = rareColor
+            } else {
+                if colorRunRemaining <= 0 {
+                    if colorBag.isEmpty {
+                        colorBag = corePalette.shuffled(using: &rng)
+                    }
+                    var nextColor = colorBag.removeLast()
+                    if config.maxColorRunLength == 1 && nextColor == activeColor && !colorBag.isEmpty {
+                        let alt = colorBag.removeFirst()
+                        colorBag.append(nextColor)
+                        nextColor = alt
+                    }
+                    activeColor = nextColor
+                    if solStep == 0 && config.maxColorRunLength >= 2 {
+                        colorRunRemaining = 2
+                    } else {
+                        colorRunRemaining = Int.random(in: 1...config.maxColorRunLength, using: &rng)
+                    }
+                }
+                colorRunRemaining -= 1
+                buses[idx].color = activeColor
+            }
+
+            buses[idx].isMystery = mysterySteps.contains(solStep)
+            buses[idx].lockRemaining = lockAssignments[solStep] ?? 0
+            buses[idx].secondaryColor = nil
+            buses[idx].secondaryBoardedCount = 0
+            buses[idx].moveDeadline = nil
+            buses[idx].isWildcard = false
+            buses[idx].hasAdoptedWildcardColor = false
+        }
+
+        // Assign colors from `corePalette` to all Garage Tunnel queued buses
+        for tIdx in tunnels.indices {
+            for qIdx in tunnels[tIdx].queuedBuses.indices {
+                tunnels[tIdx].queuedBuses[qIdx].capacity = Bus.capacity(forGridLength: tunnels[tIdx].queuedBuses[qIdx].cells.count)
+                tunnels[tIdx].queuedBuses[qIdx].color = corePalette.randomElement(using: &rng) ?? .crimson
+            }
+        }
+
+        // L31+: 2-Color Split Articulated Coaches (2–5 coaches with capacity >= 18 get a 2nd rear cabin color!)
+        if config.levelNumber >= 31 {
+            let targetSplits = min(5, 2 + (config.levelNumber - 31) / 4)
+            let eligibleSplitSteps = solutionOrder.enumerated().compactMap { (solStep, busID) -> (Int, Int)? in
+                guard let idx = indexByID[busID] else { return nil }
+                let b = buses[idx]
+                guard b.layer == 0 && b.capacity >= 18 && !b.isMystery && b.lockRemaining == 0 else { return nil }
+                return (solStep, idx)
+            }.shuffled(using: &rng)
+
+            for (_, idx) in eligibleSplitSteps.prefix(targetSplits) {
+                let primary = buses[idx].color
+                if let sec = corePalette.filter({ $0 != primary }).randomElement(using: &rng) {
+                    buses[idx].secondaryColor = sec
+                }
+            }
+        }
+
+        // L41+: Rush-Hour Countdown Buses (1–3 mid-depth buses that must be dispatched before their move timer hits 0!)
+        if config.levelNumber >= 41 && surfaceSteps.count >= 12 {
+            let targetTimers = min(3, 1 + (config.levelNumber - 41) / 5)
+            let maxTimerStep = min(14, solutionOrder.count - 2)
+            if maxTimerStep >= 4 {
+                let eligibleTimerSteps = surfaceSteps.filter { $0 >= 4 && $0 <= maxTimerStep }.shuffled(using: &rng)
+                var placedTimers = 0
+                for step in eligibleTimerSteps where placedTimers < targetTimers {
+                    guard let idx = indexByID[solutionOrder[step]] else { continue }
+                    guard buses[idx].layer == 0 && !buses[idx].isMystery && buses[idx].lockRemaining == 0 else { continue }
+                    buses[idx].moveDeadline = step + Int.random(in: 5...8, using: &rng)
+                    placedTimers += 1
+                }
+            }
+        }
+
+        // L12+: VIP Charter (Wildcard Shuttle) — 1 eligible single-color compact/minibus
+        // prefers an earlier-accessible bus while keeping its generated color intact for exact parity.
+        if config.levelNumber >= 12 {
+            let eligibleWildcard = solutionOrder.enumerated().compactMap { (solStep, busID) -> (Int, Int)? in
+                guard let idx = indexByID[busID] else { return nil }
+                let b = buses[idx]
+                guard b.layer == 0,
+                      (b.capacity == 3 || b.capacity == 9),
+                      b.secondaryColor == nil,
+                      !b.isMystery,
+                      b.moveDeadline == nil,
+                      b.lockRemaining == 0 else { return nil }
+                return (solStep, idx)
+            }
+            if let chosen = eligibleWildcard.first {
+                buses[chosen.1].isWildcard = true
+                buses[chosen.1].hasAdoptedWildcardColor = false
+            }
+        }
+    }
+}
