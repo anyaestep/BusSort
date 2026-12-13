@@ -1435,4 +1435,72 @@ struct BusSortTests {
         #expect(vm.bus(for: tandemA.id)?.state == .inBay(bayIndex: 1))
         #expect(vm.bus(for: tandemB.id)?.state == .inBay(bayIndex: 2))
     }
+
+    @Test("iOS Energy & Thermal Guardrails — zero repeatForever animations and single Canvas-backed paused TimelineView")
+    func testEnergyAndThermalViewGuardrails() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let viewsDir = testFileURL
+            .deletingLastPathComponent() // BusSortTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // BusSort
+            .appendingPathComponent("Sources/BusSortKit/Views")
+
+        let fileManager = FileManager.default
+        let viewFiles = try fileManager.contentsOfDirectory(at: viewsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        #expect(!viewFiles.isEmpty)
+
+        var repeatForeverHits: [String] = []
+        var timelineViewCount = 0
+        var stationQueuesSource = ""
+
+        for fileURL in viewFiles {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            if fileURL.lastPathComponent == "StationQueuesView.swift" {
+                stationQueuesSource = source
+            }
+            for (lineIndex, line) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("//") { continue }
+                if trimmed.contains("repeatForever") {
+                    repeatForeverHits.append("\(fileURL.lastPathComponent):\(lineIndex + 1)")
+                }
+                if trimmed.contains("TimelineView(") {
+                    timelineViewCount += 1
+                }
+            }
+        }
+
+        // Zero continuous repeatForever animations keeps ProMotion from locking at 120Hz while idle
+        #expect(repeatForeverHits.isEmpty, "Found forbidden repeatForever animations: \(repeatForeverHits)")
+        // Only the single isolated carousel Canvas may use TimelineView, and it must pause when inactive
+        #expect(timelineViewCount == 1)
+        #expect(stationQueuesSource.contains("Canvas("))
+        #expect(stationQueuesSource.contains("scenePhase != .active"))
+        #expect(!stationQueuesSource.contains("1.0 / 30.0"))
+        #expect(!stationQueuesSource.contains("1.0 / 60.0"))
+    }
+
+    @Test("TactileFeedbackEngine suspends AVAudioEngine when muted or suspended so audio DSP never idles awake")
+    @MainActor
+    func testTactileFeedbackEngineSuspendsOnMuteAndBackground() {
+        let engine = TactileFeedbackEngine.shared
+        let originalEnabled = engine.isEnabled
+        defer {
+            engine.suspendAudioIfNeeded()
+            engine.isEnabled = originalEnabled
+        }
+
+        // Muting immediately suspends the audio engine
+        engine.isEnabled = false
+        #expect(!engine.isAudioEngineRunning)
+
+        // Calling playBusTap while muted must never start AVAudioEngine
+        engine.playBusTap()
+        #expect(!engine.isAudioEngineRunning)
+
+        // Explicit suspension leaves engine stopped
+        engine.suspendAudioIfNeeded()
+        #expect(!engine.isAudioEngineRunning)
+    }
 }

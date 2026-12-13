@@ -571,7 +571,9 @@ private struct FeederChutePawnsLayer: View {
     }
 }
 
-/// Isolated 30Hz animated carousel ring for `circlePassengers` (paused automatically on Strict Boarding Gate levels).
+/// Single-Canvas animated carousel ring for `circlePassengers`.
+/// Pauses automatically on Strict Boarding Gate levels, when empty, or when the app is inactive/backgrounded,
+/// eliminating per-frame SwiftUI view-tree rebuilds and offscreen shadow passes for cool, low-energy iOS rendering.
 private struct RevolvingCarouselPawnsLayer: View {
     let circlePassengers: [Passenger]
     let activeBayColors: Set<PassengerColor>
@@ -582,41 +584,241 @@ private struct RevolvingCarouselPawnsLayer: View {
     let hasStrictBoardingGate: Bool
     let boardingGateWindow: Int
 
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct PositionedRow {
+        let passenger: Passenger
+        let isInBoardingGate: Bool
+        let matchesBay: Bool
+        let px: CGFloat
+        let py: CGFloat
+        let cosT: CGFloat
+        let sinT: CGFloat
+        let zOrder: Double
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: hasStrictBoardingGate)) { timeline in
+        let isPaused = hasStrictBoardingGate || circlePassengers.isEmpty || scenePhase != .active
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: isPaused)) { timeline in
             let timeSeconds = timeline.date.timeIntervalSinceReferenceDate
             let speedRadiansPerSec = isFeverMode ? 0.44 : 0.24
             let revolvingAngle = timeSeconds * speedRadiansPerSec
             let slotCount = StationQueuesView.revolvingCircleCapacity
             let stepRad = (2.0 * .pi) / Double(slotCount)
 
-            ZStack {
-                ForEach(Array(circlePassengers.enumerated()), id: \.element.id) { fallbackIdx, passenger in
+            Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, _ in
+                var rows: [PositionedRow] = []
+                rows.reserveCapacity(circlePassengers.count)
+
+                for (fallbackIdx, passenger) in circlePassengers.enumerated() {
                     let slotIdx = passenger.circleSlot ?? fallbackIdx
                     let isInBoardingGate = !hasStrictBoardingGate || (slotIdx < boardingGateWindow)
                     let theta: Double = hasStrictBoardingGate
                         ? (.pi / 2.0) + (Double(slotIdx) - Double(boardingGateWindow - 1) * 0.5) * stepRad
                         : (.pi / 2.0) + Double(slotIdx) * stepRad + revolvingAngle
-                    let px = circleCenter.x + circleRadius * CGFloat(cos(theta))
-                    let py = circleCenter.y + circleRadius * CGFloat(sin(theta))
+                    let cosT = CGFloat(cos(theta))
+                    let sinT = CGFloat(sin(theta))
+                    let px = circleCenter.x + circleRadius * cosT
+                    let py = circleCenter.y + circleRadius * sinT
                     let matchesBay = isInBoardingGate && activeBayColors.contains(passenger.color)
-                    let rowAngle = Angle(radians: theta)
+                    let zOrder = isInBoardingGate ? (400.0 + Double(py)) : (250.0 + Double(py))
+                    rows.append(PositionedRow(
+                        passenger: passenger,
+                        isInBoardingGate: isInBoardingGate,
+                        matchesBay: matchesBay,
+                        px: px,
+                        py: py,
+                        cosT: cosT,
+                        sinT: sinT,
+                        zOrder: zOrder
+                    ))
+                }
 
-                    CutePassengerPawnView(
-                        color: passenger.color,
-                        size: figureSize,
-                        isMatchingBay: matchesBay,
-                        counterRotation: -rowAngle,
-                        isVIPRider: passenger.isVIPRider,
-                        vipMovesRemaining: passenger.vipMovesRemaining
+                rows.sort { $0.zOrder < $1.zOrder }
+
+                let basePawnSize = figureSize * 0.58
+                for row in rows {
+                    let scale: CGFloat = row.matchesBay ? 1.07 : 1.0
+                    let pawnSize = basePawnSize * scale
+                    let pitch = pawnSize * 0.50
+                    let alpha: Double = row.isInBoardingGate ? 1.0 : 0.55
+
+                    var rowContext = context
+                    rowContext.opacity = alpha
+
+                    // Draw outer two pawns first, then center pawn on top
+                    let leftCenter = CGPoint(x: row.px - pitch * row.cosT, y: row.py - pitch * row.sinT)
+                    let rightCenter = CGPoint(x: row.px + pitch * row.cosT, y: row.py + pitch * row.sinT)
+                    let midCenter = CGPoint(x: row.px, y: row.py)
+
+                    Self.drawPawn(
+                        in: &rowContext,
+                        center: leftCenter,
+                        color: row.passenger.color,
+                        size: pawnSize,
+                        isVIPRider: false,
+                        vipMovesRemaining: nil
                     )
-                    .saturation(isInBoardingGate ? 1.0 : 0.88)
-                    .opacity(isInBoardingGate ? 1.0 : 0.55)
-                    .rotationEffect(rowAngle)
-                    .position(x: px, y: py)
-                    .zIndex(isInBoardingGate ? (400.0 + Double(py)) : (250.0 + Double(py)))
+                    Self.drawPawn(
+                        in: &rowContext,
+                        center: rightCenter,
+                        color: row.passenger.color,
+                        size: pawnSize,
+                        isVIPRider: false,
+                        vipMovesRemaining: nil
+                    )
+                    Self.drawPawn(
+                        in: &rowContext,
+                        center: midCenter,
+                        color: row.passenger.color,
+                        size: pawnSize,
+                        isVIPRider: row.passenger.isVIPRider,
+                        vipMovesRemaining: row.passenger.vipMovesRemaining
+                    )
                 }
             }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private static func drawPawn(
+        in context: inout GraphicsContext,
+        center: CGPoint,
+        color: PassengerColor,
+        size: CGFloat,
+        isVIPRider: Bool,
+        vipMovesRemaining: Int?
+    ) {
+        let head = size * 0.62
+        let bodyW = size * 0.76
+        let bodyH = size * 0.44
+        let hasActiveVIPTimer = isVIPRider && (vipMovesRemaining ?? 0) > 0
+
+        if hasActiveVIPTimer {
+            let haloD = size * 1.45
+            let haloRect = CGRect(
+                x: center.x - haloD * 0.5,
+                y: center.y - haloD * 0.5,
+                width: haloD,
+                height: haloD
+            )
+            context.fill(
+                Path(ellipseIn: haloRect),
+                with: .radialGradient(
+                    Gradient(colors: [Theme.gold.opacity(0.45), Theme.gold.opacity(0.0)]),
+                    center: center,
+                    startRadius: size * 0.12,
+                    endRadius: size * 0.78
+                )
+            )
+        }
+
+        // Sculpted matte-enamel shoulders
+        let bodyRect = CGRect(
+            x: center.x - bodyW * 0.5,
+            y: center.y + size * 0.24 - bodyH * 0.5,
+            width: bodyW,
+            height: bodyH
+        )
+        let bodyPath = Path(
+            roundedRect: bodyRect,
+            cornerRadii: RectangleCornerRadii(
+                topLeading: bodyW * 0.5,
+                bottomLeading: bodyW * 0.22,
+                bottomTrailing: bodyW * 0.22,
+                topTrailing: bodyW * 0.5
+            ),
+            style: .continuous
+        )
+        context.fill(
+            bodyPath,
+            with: .linearGradient(
+                Gradient(colors: [color.primaryColor, color.deepShadowColor]),
+                startPoint: CGPoint(x: bodyRect.midX, y: bodyRect.minY),
+                endPoint: CGPoint(x: bodyRect.midX, y: bodyRect.maxY)
+            )
+        )
+        context.stroke(
+            bodyPath,
+            with: .color(isVIPRider ? Theme.gold.opacity(0.85) : color.deepShadowColor.opacity(0.42)),
+            lineWidth: isVIPRider ? 0.9 : 0.7
+        )
+
+        // Subtle direct head shadow (no offscreen Gaussian blur)
+        let headCenter = CGPoint(x: center.x, y: center.y - size * 0.14)
+        let shadowRect = CGRect(
+            x: headCenter.x - head * 0.5,
+            y: headCenter.y - head * 0.5 + 0.8,
+            width: head,
+            height: head
+        )
+        context.fill(Path(ellipseIn: shadowRect), with: .color(color.deepShadowColor.opacity(0.22)))
+
+        // Crisp matte-enamel head with top-left light falloff
+        let headRect = CGRect(
+            x: headCenter.x - head * 0.5,
+            y: headCenter.y - head * 0.5,
+            width: head,
+            height: head
+        )
+        let headPath = Path(ellipseIn: headRect)
+        let lightCenter = CGPoint(
+            x: headRect.minX + headRect.width * 0.32,
+            y: headRect.minY + headRect.height * 0.28
+        )
+        context.fill(
+            headPath,
+            with: .radialGradient(
+                Gradient(colors: [color.highlightColor, color.primaryColor, color.accentColor]),
+                center: lightCenter,
+                startRadius: head * 0.04,
+                endRadius: head * 0.68
+            )
+        )
+        context.stroke(
+            headPath,
+            with: .color(isVIPRider ? Theme.gold.opacity(0.85) : color.deepShadowColor.opacity(0.42)),
+            lineWidth: isVIPRider ? 0.9 : 0.7
+        )
+
+        // Tiny golden crown for VIP riders
+        if isVIPRider {
+            let crownW = max(5.5, size * 0.42)
+            let crownH = crownW * 0.64
+            let cx = center.x
+            let cy = center.y - size * 0.54
+            var crown = Path()
+            crown.move(to: CGPoint(x: cx - crownW * 0.45, y: cy + crownH * 0.45))
+            crown.addLine(to: CGPoint(x: cx - crownW * 0.50, y: cy - crownH * 0.30))
+            crown.addLine(to: CGPoint(x: cx - crownW * 0.18, y: cy + crownH * 0.05))
+            crown.addLine(to: CGPoint(x: cx, y: cy - crownH * 0.48))
+            crown.addLine(to: CGPoint(x: cx + crownW * 0.18, y: cy + crownH * 0.05))
+            crown.addLine(to: CGPoint(x: cx + crownW * 0.50, y: cy - crownH * 0.30))
+            crown.addLine(to: CGPoint(x: cx + crownW * 0.45, y: cy + crownH * 0.45))
+            crown.closeSubpath()
+            context.fill(crown, with: .color(Theme.gold))
+            context.stroke(crown, with: .color(Color(red: 0.48, green: 0.28, blue: 0.02).opacity(0.55)), lineWidth: 0.5)
+        }
+
+        // Tiny VIP move countdown pill
+        if hasActiveVIPTimer, let moves = vipMovesRemaining, size >= 11.0 {
+            let pillW = max(10.0, size * 0.68)
+            let pillH = max(7.0, size * 0.46)
+            let pillRect = CGRect(
+                x: center.x - pillW * 0.5,
+                y: center.y + size * 0.46 - pillH * 0.5,
+                width: pillW,
+                height: pillH
+            )
+            let pillPath = Path(roundedRect: pillRect, cornerRadius: pillH * 0.5)
+            context.fill(pillPath, with: .color(Color(red: 1.0, green: 0.92, blue: 0.54)))
+            context.stroke(pillPath, with: .color(Theme.gold), lineWidth: 0.6)
+            let label = context.resolve(
+                Text("\(moves)")
+                    .font(.system(size: max(5.5, size * 0.34), weight: .black, design: .rounded))
+                    .foregroundStyle(Color(red: 0.32, green: 0.18, blue: 0.02))
+            )
+            context.draw(label, at: CGPoint(x: pillRect.midX, y: pillRect.midY))
         }
     }
 }
@@ -766,7 +968,6 @@ private struct MiniSinglePawnView: View {
                             lineWidth: isVIPRider ? 0.9 : 0.7
                         )
                 )
-                .shadow(color: color.deepShadowColor.opacity(0.26), radius: 0.9, y: 0.8)
                 .frame(width: head, height: head)
                 .offset(y: -size * 0.14)
 
@@ -813,23 +1014,23 @@ private struct GlossyTopCircleIconButton: View {
     }
 }
 
-/// Quiet queue status chip: a colored dot + label. Active = breathing accent dot; idle = faint.
+/// Quiet queue status chip: a colored dot + label (static halo avoids locking ProMotion displays at 120Hz).
 private struct QueueStatusIndicatorBadge: View {
     let isActive: Bool
     let isEmpty: Bool
-
-    @State private var pulsing: Bool = false
 
     var body: some View {
         HStack(spacing: 4) {
             Circle()
                 .fill(isEmpty ? Theme.inkFaint : (isActive ? Theme.positive : Theme.inkFaint))
                 .frame(width: 6, height: 6)
-                .scaleEffect(isActive ? (pulsing ? 1.15 : 0.85) : 1.0)
-                .animation(
-                    isActive ? .easeInOut(duration: 0.57).repeatForever(autoreverses: true) : .default,
-                    value: pulsing
-                )
+                .overlay {
+                    if isActive && !isEmpty {
+                        Circle()
+                            .stroke(Theme.positive.opacity(0.32), lineWidth: 2)
+                            .frame(width: 9, height: 9)
+                    }
+                }
             Text(isEmpty ? "DONE" : (isActive ? "NEXT" : "WAIT"))
                 .font(.system(size: 8.5, weight: .bold, design: .rounded))
                 .tracking(0.8)
@@ -838,11 +1039,5 @@ private struct QueueStatusIndicatorBadge: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3.5)
         .background(Capsule().fill(Theme.card.opacity(isActive ? 0.95 : 0.6)))
-        .onAppear {
-            if isActive { pulsing = true }
-        }
-        .onChange(of: isActive) { _, active in
-            pulsing = active
-        }
     }
 }

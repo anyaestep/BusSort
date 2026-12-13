@@ -10,7 +10,13 @@ import UIKit
 public final class TactileFeedbackEngine {
     public static let shared = TactileFeedbackEngine()
 
-    public var isEnabled: Bool = true
+    public var isEnabled: Bool = true {
+        didSet {
+            if !isEnabled {
+                suspendAudioIfNeeded()
+            }
+        }
+    }
 
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
@@ -18,6 +24,13 @@ public final class TactileFeedbackEngine {
     private var isPlayerAttached = false
     private var isEngineStarted = false
     private var format: AVAudioFormat?
+    private var cachedBuffers: [String: AVAudioPCMBuffer] = [:]
+    private var idleSuspendTask: Task<Void, Never>?
+
+    /// Exposed for energy/thermal regression tests to confirm the audio engine suspends when muted or backgrounded.
+    public var isAudioEngineRunning: Bool { isEngineStarted }
+    /// Exposed for tests to verify procedural tone buffers are cached rather than re-synthesized on every tap.
+    public var cachedToneBufferCount: Int { cachedBuffers.count }
 
     // Warm C-major pentatonic marimba scale across 2 octaves
     private let pentatonicHz: [Double] = [
@@ -33,13 +46,38 @@ public final class TactileFeedbackEngine {
 
     private init() {}
 
+    /// Stops `AVAudioEngine` and deactivates the audio session when idle, muted, or backgrounded
+    /// so the hardware audio DSP is not kept awake continuously.
+    public func suspendAudioIfNeeded() {
+        idleSuspendTask?.cancel()
+        idleSuspendTask = nil
+        guard isEngineStarted else { return }
+        playerNode.stop()
+        engine.pause()
+        engine.stop()
+        isEngineStarted = false
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        #endif
+    }
+
+    private func scheduleIdleSuspend() {
+        idleSuspendTask?.cancel()
+        idleSuspendTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.suspendAudioIfNeeded()
+        }
+    }
+
     private func ensureAudioReady() {
         guard !isEngineStarted else { return }
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
-        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
+        let fmt = self.format ?? AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)
+        guard let fmt else { return }
         self.format = fmt
         if !isPlayerAttached {
             engine.attach(playerNode)
@@ -61,29 +99,38 @@ public final class TactileFeedbackEngine {
         ensureAudioReady()
         guard isEngineStarted, let fmt = format else { return }
 
-        let frameCount = AVAudioFrameCount(max(64, Int(sampleRate * duration)))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frameCount) else { return }
-        buffer.frameLength = frameCount
-        guard let channel = buffer.floatChannelData?[0] else { return }
+        let cacheKey = "\(frequencies)-\(duration)-\(amplitude)-\(harmonicMix)"
+        let buffer: AVAudioPCMBuffer
+        if let existing = cachedBuffers[cacheKey] {
+            buffer = existing
+        } else {
+            let frameCount = AVAudioFrameCount(max(64, Int(sampleRate * duration)))
+            guard let created = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frameCount) else { return }
+            created.frameLength = frameCount
+            guard let channel = created.floatChannelData?[0] else { return }
 
-        let norm = 1.0 / Double(max(1, frequencies.count))
-        for i in 0..<Int(frameCount) {
-            let t = Double(i) / sampleRate
-            // Fast 4ms wooden attack + warm exponential marimba decay
-            let attack = min(1.0, t / 0.004)
-            let decay = exp(-t * (6.5 / max(0.06, duration)))
-            let env = attack * decay
+            let norm = 1.0 / Double(max(1, frequencies.count))
+            for i in 0..<Int(frameCount) {
+                let t = Double(i) / sampleRate
+                // Fast 4ms wooden attack + warm exponential marimba decay
+                let attack = min(1.0, t / 0.004)
+                let decay = exp(-t * (6.5 / max(0.06, duration)))
+                let env = attack * decay
 
-            var sample = 0.0
-            for hz in frequencies {
-                let fund = sin(2.0 * .pi * hz * t)
-                let overtone = sin(2.0 * .pi * (hz * 2.0) * t) * harmonicMix * exp(-t * 18.0)
-                sample += (fund + overtone) * norm
+                var sample = 0.0
+                for hz in frequencies {
+                    let fund = sin(2.0 * .pi * hz * t)
+                    let overtone = sin(2.0 * .pi * (hz * 2.0) * t) * harmonicMix * exp(-t * 18.0)
+                    sample += (fund + overtone) * norm
+                }
+                channel[i] = Float(sample * env) * amplitude
             }
-            channel[i] = Float(sample * env) * amplitude
+            cachedBuffers[cacheKey] = created
+            buffer = created
         }
 
         playerNode.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+        scheduleIdleSuspend()
     }
 
     public func playBusTap() {

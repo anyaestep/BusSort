@@ -237,6 +237,7 @@ public struct BusSortMainView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .inactive || newPhase == .background {
                 viewModel.saveProgress()
+                TactileFeedbackEngine.shared.suspendAudioIfNeeded()
             }
         }
     }

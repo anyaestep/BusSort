@@ -429,9 +429,6 @@ private struct CurbsideLoadingBayView: View {
     let turboColor: PassengerColor?
     let busVisualStyle: BusVisualStyle
 
-    @State private var dangerPulse: Bool = false
-    @State private var turboPulse: Bool = false
-
     var body: some View {
         let bayCorner = min(bayWidth * 0.34, 8.0)
         let theta = angleDegrees * .pi / 180.0
@@ -440,54 +437,37 @@ private struct CurbsideLoadingBayView: View {
         let stallTint: Color = isVIPSlot
             ? Theme.gold.opacity(isVIPSelected ? 0.26 : 0.14)
             : (isDangerWarning
-                ? Theme.dangerAmber.opacity(dangerPulse ? 0.24 : 0.10)
+                ? Theme.dangerAmber.opacity(0.20)
                 : (isIncomingBus
                     ? Theme.accent.opacity(0.16)
-                    : (activeTurboColor.map { $0.primaryColor.opacity(0.16) } ?? Theme.slot.opacity(0.16))))
+                    : (activeTurboColor.map { $0.primaryColor.opacity(0.18) } ?? Theme.slot.opacity(0.16))))
         let railStroke: Color = isVIPSlot
             ? Theme.gold.opacity(isVIPSelected ? 0.95 : 0.75)
             : (isDangerWarning
-                ? Theme.dangerAmber.opacity(dangerPulse ? 0.92 : 0.45)
+                ? Theme.dangerAmber.opacity(0.88)
                 : (isIncomingBus
                     ? Theme.accent.opacity(0.75)
-                    : (activeTurboColor.map { $0.primaryColor.opacity(0.84) } ?? Theme.slotEdge.opacity(0.95))))
+                    : (activeTurboColor.map { $0.primaryColor.opacity(0.88) } ?? Theme.slotEdge.opacity(0.95))))
         let railLineWidth: CGFloat = activeTurboColor != nil
-            ? 1.75
-            : ((isVIPSelected || isDangerWarning || isIncomingBus) ? 1.6 : 1.2)
+            ? 1.85
+            : ((isVIPSelected || isDangerWarning || isIncomingBus) ? 1.65 : 1.2)
 
         ZStack {
-            // 1. Clean complete rounded echelon stall rotated at `-35°`
+            // 1. Clean complete rounded echelon stall rotated at `-35°` (static styling avoids 120Hz shadow re-rasterization)
             stallShape
                 .fill(stallTint)
                 .overlay(
                     stallShape
                         .strokeBorder(railStroke, lineWidth: railLineWidth)
                 )
-                .shadow(
-                    color: activeTurboColor.map { $0.primaryColor.opacity(turboPulse ? 0.32 : 0.16) } ?? .clear,
-                    radius: turboPulse ? 6.5 : 3.5,
-                    y: 0
-                )
+                .overlay {
+                    if let activeTurboColor {
+                        stallShape
+                            .stroke(activeTurboColor.primaryColor.opacity(0.28), lineWidth: 3.5)
+                    }
+                }
                 .frame(width: bayWidth, height: bayHeight)
                 .rotationEffect(.degrees(angleDegrees))
-            .animation(
-                isDangerWarning ? .easeInOut(duration: 0.75).repeatForever(autoreverses: true) : .default,
-                value: dangerPulse
-            )
-            .animation(
-                activeTurboColor != nil ? .easeInOut(duration: 1.35).repeatForever(autoreverses: true) : .default,
-                value: turboPulse
-            )
-            .onChange(of: isDangerWarning) { _, active in
-                dangerPulse = active
-            }
-            .onChange(of: activeTurboColor != nil) { _, active in
-                turboPulse = active
-            }
-            .onAppear {
-                if isDangerWarning { dangerPulse = true }
-                if activeTurboColor != nil { turboPulse = true }
-            }
 
             // 2. Parked bus (nose-anchored at curb, rotated `-35°`, world-space shadow AFTER rotation)
             if let bus, !isIncomingBus {
