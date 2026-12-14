@@ -1895,4 +1895,31 @@ struct BusSortTests {
         let decodedLegacyActive = try JSONDecoder().decode(SavedActiveLevelState.self, from: legacyActiveData)
         #expect(decodedLegacyActive.runways == nil)
     }
+
+    @Test("Rare specialty color buses appear strictly 1-of-1 per color and stay pure single-color visible buses")
+    func testRareColorBusesAreStrictlyOneOfOne() {
+        for levelNumber in [8, 18, 35, 140] {
+            let level = LevelGenerator.generate(levelNumber: levelNumber)
+            let allBuses = level.buses + level.tunnels.flatMap(\.queuedBuses)
+            var rareCounts: [PassengerColor: Int] = [:]
+
+            for bus in allBuses {
+                if bus.color.isRare {
+                    rareCounts[bus.color, default: 0] += 1
+                    #expect(!bus.isMystery, "Level \(levelNumber): 1-of-1 rare bus should not be hidden as Mystery")
+                    #expect(bus.secondaryColor == nil, "Level \(levelNumber): 1-of-1 rare bus should not be a Split Coach")
+                    #expect(!bus.isWildcard, "Level \(levelNumber): 1-of-1 rare bus should not be overwritten as Wildcard")
+                }
+                if let sec = bus.secondaryColor {
+                    #expect(!sec.isRare, "Level \(levelNumber): rare color should not appear as a Split Coach secondary cabin")
+                }
+            }
+
+            let expectedRareColors = levelNumber >= 30 ? 3 : (levelNumber >= 10 ? 2 : 1)
+            #expect(rareCounts.count == expectedRareColors, "Level \(levelNumber) expected \(expectedRareColors) rare colors, got \(rareCounts.count)")
+            for (color, count) in rareCounts {
+                #expect(count == 1, "Level \(levelNumber): rare color \(color.displayName) appeared \(count) times instead of strictly 1")
+            }
+        }
+    }
 }

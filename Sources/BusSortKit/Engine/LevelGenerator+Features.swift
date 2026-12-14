@@ -801,8 +801,9 @@ extension LevelGenerator {
         config: LevelConfig,
         rng: inout SeededRandomGenerator
     ) {
-        // Split palette into vibrant Core Colors (up to 8) + Rare Specialty Colors (1 on L5–9, 2 on L10+)
-        let rareSlotCount: Int = config.levelNumber >= 10 ? 2 : (config.levelNumber >= 5 ? 1 : 0)
+        // Split palette into vibrant Core Colors (up to 8) + 1-of-1 Rare Specialty Colors (1 on L5–9, 2 on L10–29, 3 on L30+)
+        let desiredRareSlots: Int = config.levelNumber >= 30 ? 3 : (config.levelNumber >= 10 ? 2 : (config.levelNumber >= 5 ? 1 : 0))
+        let rareSlotCount = min(PassengerColor.rareSpecialtyOrder.count, max(0, min(desiredRareSlots, config.colorCount - 2)))
         let coreCount = max(2, min(PassengerColor.cheerfulCoreOrder.count, config.colorCount - rareSlotCount))
         let corePalette = Array(PassengerColor.cheerfulCoreOrder.prefix(coreCount))
         let shuffledRares = PassengerColor.rareSpecialtyOrder.shuffled(using: &rng)
@@ -819,27 +820,24 @@ extension LevelGenerator {
             return step
         }
 
-        // Pre-pick 1–2 mid/deep solution positions for each Rare Color so they appear sparingly as exciting hunt targets
+        // Pre-pick strictly 1 mid/deep solution position per Rare Color so each rare color is a true 1-of-1 hunt target
         var rareAssignments: [Int: PassengerColor] = [:]
         if !rarePalette.isEmpty && surfaceSteps.count >= 10 {
             let minRareStep = max(4, solutionOrder.count / 5)
             let maxRareStep = max(minRareStep + 1, solutionOrder.count - 2)
             var candidateSteps = surfaceSteps.filter { $0 >= minRareStep && $0 < maxRareStep }.shuffled(using: &rng)
             for rareColor in rarePalette {
-                let copies = surfaceSteps.count >= 24 ? 2 : 1
-                for _ in 0..<copies {
-                    if let chosenStep = candidateSteps.popLast() {
-                        rareAssignments[chosenStep] = rareColor
-                    }
+                if let chosenStep = candidateSteps.popLast() {
+                    rareAssignments[chosenStep] = rareColor
                 }
             }
         }
 
-        // Pre-pick Mystery (?) bus steps starting Level 11+ (scales 2 -> 10 buses, never on opening 4 moves)
+        // Pre-pick Mystery (?) bus steps starting Level 11+ (scales 2 -> 10 buses, never on opening 4 moves or 1-of-1 rare buses)
         var mysterySteps: Set<Int> = []
         if config.levelNumber >= 11 && surfaceSteps.count >= 10 {
             let targetMystery = min(10, 2 + (config.levelNumber - 11))
-            let eligible = surfaceSteps.filter { $0 >= 4 }.shuffled(using: &rng)
+            let eligible = surfaceSteps.filter { $0 >= 4 && rareAssignments[$0] == nil }.shuffled(using: &rng)
             mysterySteps = Set(eligible.prefix(targetMystery))
         }
 
@@ -927,7 +925,7 @@ extension LevelGenerator {
             let eligibleSplitSteps = solutionOrder.enumerated().compactMap { (solStep, busID) -> (Int, Int)? in
                 guard let idx = indexByID[busID] else { return nil }
                 let b = buses[idx]
-                guard b.layer == 0 && b.capacity >= 18 && !b.isMystery && b.lockRemaining == 0 else { return nil }
+                guard b.layer == 0 && b.capacity >= 18 && !b.isMystery && b.lockRemaining == 0 && !b.color.isRare else { return nil }
                 return (solStep, idx)
             }.shuffled(using: &rng)
 
@@ -964,6 +962,7 @@ extension LevelGenerator {
                 guard b.layer == 0,
                       (b.capacity == 3 || b.capacity == 9),
                       b.secondaryColor == nil,
+                      !b.color.isRare,
                       !b.isMystery,
                       b.moveDeadline == nil,
                       b.lockRemaining == 0 else { return nil }
