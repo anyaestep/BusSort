@@ -45,6 +45,7 @@ extension GameViewModel {
                     obstacles: obstacles,
                     tunnels: tunnels,
                     barriers: barriers,
+                    runways: runways,
                     turboBayIndex: turboBayIndex,
                     turboBayColor: turboBayColor,
                     holdingBays: normalizedBays,
@@ -101,6 +102,7 @@ extension GameViewModel {
         self.rebuildBusIndex()
         self.obstacles = active.obstacles ?? []
         self.barriers = active.barriers ?? []
+        self.runways = active.runways ?? []
         self.holdingBays = restoredBays
         self.tunnels = restoredTunnels
 
@@ -114,6 +116,7 @@ extension GameViewModel {
 
         self.circlePassengers = active.circlePassengers
         self.queues = normalizedTwoQueues(active.queues)
+        self.refreshTurboBayColorIfStale()
         self.solutionOrder = active.solutionOrder
         self.totalPassengersInLevel = active.totalPassengersInLevel
         self.totalBoardedPassengers = active.totalBoardedPassengers

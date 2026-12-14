@@ -119,6 +119,17 @@ public enum LevelGenerator {
             rng: &rng
         )
 
+        // 2d. Place Moving Runways (L20+) on active 1-cell strips, verified peelable with turn-based shifts
+        let runways = placeMovingRunways(
+            config: baseConfig,
+            buses: placedBuses,
+            obstacleSet: obstacleSet,
+            tunnels: tunnels,
+            barriers: barriers,
+            solutionOrder: solutionOrder,
+            rng: &rng
+        )
+
         let obstacles = obstacleSet.sorted { ($0.row, $0.col) < ($1.row, $1.col) }
         let allBusesIncludingTunnels = placedBuses + tunnels.flatMap(\.queuedBuses)
 
@@ -174,6 +185,7 @@ public enum LevelGenerator {
                 obstacles: obstacles,
                 tunnels: tunnels,
                 barriers: barriers,
+                runways: runways,
                 circlePassengers: generatedStreams.circlePassengers,
                 queues: generatedStreams.queues,
                 solutionOrder: solutionOrder
@@ -186,6 +198,37 @@ public enum LevelGenerator {
 
         if let verifiedLevel {
             return verifiedLevel
+        }
+
+        // If any runway interacted with exact barrier/bay timing, retry cleanly without runways
+        if !runways.isEmpty {
+            for (attemptIdx, profile) in streamProfiles.enumerated() {
+                var streamRng = SeededRandomGenerator(seed: seed &+ UInt64(attemptIdx &* 7919))
+                let generatedStreams = buildCircleAndSideQueues(
+                    buses: allBusesIncludingTunnels,
+                    solutionOrder: solutionOrder,
+                    levelNumber: levelNumber,
+                    deferCount: profile.deferCount,
+                    waveSize: profile.waveSize,
+                    windowSize: profile.windowSize,
+                    shuffleChunks: profile.shuffleChunks,
+                    rng: &streamRng
+                )
+                let candidate = GeneratedLevel(
+                    config: baseConfig,
+                    buses: placedBuses,
+                    obstacles: obstacles,
+                    tunnels: tunnels,
+                    barriers: barriers,
+                    runways: [],
+                    circlePassengers: generatedStreams.circlePassengers,
+                    queues: generatedStreams.queues,
+                    solutionOrder: solutionOrder
+                )
+                if verifySolvableWithoutBoosters(candidate) {
+                    return candidate
+                }
+            }
         }
 
         // Guaranteed deterministic fallback (pure solutionOrder stream)
@@ -206,6 +249,7 @@ public enum LevelGenerator {
             obstacles: obstacles,
             tunnels: tunnels,
             barriers: barriers,
+            runways: [],
             circlePassengers: fallbackStreams.circlePassengers,
             queues: fallbackStreams.queues,
             solutionOrder: solutionOrder

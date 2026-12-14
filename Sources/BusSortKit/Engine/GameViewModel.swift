@@ -88,6 +88,7 @@ public final class GameViewModel: ObservableObject {
     @Published public internal(set) var obstacles: [GridCoord] = []
     @Published public internal(set) var tunnels: [GarageTunnel] = []
     @Published public internal(set) var barriers: [ColorBarrier] = []
+    @Published public internal(set) var runways: [MovingRunway] = []
     @Published public internal(set) var turboBayIndex: Int? = nil
     @Published public internal(set) var turboBayColor: PassengerColor? = nil
     @Published public internal(set) var blockedBarrierID: UUID? = nil
@@ -291,6 +292,7 @@ public final class GameViewModel: ObservableObject {
         self.obstacles = generated.obstacles
         self.tunnels = initialTunnels
         self.barriers = generated.barriers
+        self.runways = generated.runways
         self.holdingBays = Array(repeating: nil, count: bayCount)
 
         var rawQueues = normalizedTwoQueues(generated.queues)
@@ -638,6 +640,7 @@ public final class GameViewModel: ObservableObject {
         let expiredID = isZenMode ? nil : decrementMoveDeadlinesInLot()
         promoteUncoveredUndergroundBuses()
         spawnReadyTunnelBuses()
+        advanceMovingRunways()
         revealEligibleMysteryBuses(vacatedCells: vacatedCells)
         if animationsEnabled {
             TactileFeedbackEngine.shared.playBusTap()
@@ -669,6 +672,7 @@ public final class GameViewModel: ObservableObject {
                 applyTurboBayBonusIfEligible(for: buses[item.busIdx], inBay: item.bayIndex)
             }
         }
+        refreshTurboBayColorIfStale()
 
         saveProgress()
 
@@ -708,6 +712,7 @@ public final class GameViewModel: ObservableObject {
                case .drivingToBay(let bayIdx) = self.buses[idx].state {
                 self.buses[idx].state = .inBay(bayIndex: bayIdx)
                 self.applyTurboBayBonusIfEligible(for: self.buses[idx], inBay: bayIdx)
+                self.refreshTurboBayColorIfStale()
             }
             guard self.status == .playing else { return }
             if tickVIPRider {
@@ -728,7 +733,42 @@ public final class GameViewModel: ObservableObject {
         showBanner("Depart a full \(barrier.color.displayName) bus to open this gate!")
     }
 
+    /// Explains how a Moving Runway works when the player taps a runway track tile directly.
+    public func tapRunway(_ runwayID: UUID) {
+        guard status == .playing,
+              runways.contains(where: { $0.id == runwayID }) else {
+            return
+        }
+        if animationsEnabled {
+            TactileFeedbackEngine.shared.playBusTap()
+        }
+        showBanner("Moving Runway — buses on this track shift 1 tile after every move!")
+    }
+
     // MARK: - Lot State Helpers
+
+    func advanceMovingRunways() {
+        guard !runways.isEmpty else { return }
+        if animationsEnabled {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                _ = LotGameplayRules.advanceMovingRunways(
+                    runways: &runways,
+                    buses: &buses,
+                    obstacles: obstacles,
+                    tunnels: tunnels,
+                    barriers: barriers
+                )
+            }
+        } else {
+            _ = LotGameplayRules.advanceMovingRunways(
+                runways: &runways,
+                buses: &buses,
+                obstacles: obstacles,
+                tunnels: tunnels,
+                barriers: barriers
+            )
+        }
+    }
 
     func promoteUncoveredUndergroundBuses() {
         let surfacedIDs = LotGameplayRules.promoteUncoveredUndergroundBuses(buses: &buses)

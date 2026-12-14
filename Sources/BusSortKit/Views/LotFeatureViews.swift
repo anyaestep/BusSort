@@ -164,6 +164,7 @@ struct ParkingLotBusView: View {
         )
         .animation(.spring(response: 0.34, dampingFraction: 0.76), value: bus.layer)
         .animation(.spring(response: 0.28, dampingFraction: 0.74), value: isRecentlySurfaced)
+        .animation(.spring(response: 0.22, dampingFraction: 0.84), value: bus.cells)
         .onTapGesture(perform: onTap)
     }
 }
@@ -199,13 +200,16 @@ struct PlanterObstacleTileView: View {
     }
 }
 
-/// Renders the perimeter drive lane hugging the lot's occupied bounds and the recessed asphalt stall tiles under each vehicle's footprint.
+/// Renders the perimeter drive lane hugging the lot's occupied bounds, the archetype floor mask with 2.5D slab lip,
+/// and the recessed asphalt stall tiles under each vehicle's footprint.
 struct LotArchitecturalPadView: View {
     let allBuses: [Bus]
     let extraCoords: [GridCoord]
     let rows: Int
     let cols: Int
     let cellSize: CGFloat
+    let archetype: LevelLayoutArchetype
+    let worldTheme: WorldTheme
 
     var body: some View {
         let gridW = CGFloat(cols) * cellSize
@@ -233,8 +237,115 @@ struct LotArchitecturalPadView: View {
                 .frame(width: boxW + roadPad * 2 - 7, height: boxH + roadPad * 2 - 7)
                 .position(x: boxX + boxW * 0.5, y: boxY + boxH * 0.5)
 
-            // Recessed matte asphalt stall footprint for each vehicle (visible underneath as vehicles depart)
+            // Single-pass Canvas: architectural floor mask (inactive cutouts + raised active deck + 2.5D slab lip)
+            // followed by recessed matte asphalt stall footprints for departing vehicles.
             Canvas { context, _ in
+                let inactiveInset: CGFloat = 1.0
+                let inactiveCorner = max(3.5, cellSize * 0.22)
+                let dotRadius = max(1.2, cellSize * 0.075)
+
+                // Pass 1: Inactive cutout cells (!isCellActive)
+                for row in lotBounds.minRow...lotBounds.maxRow {
+                    for col in lotBounds.minCol...lotBounds.maxCol {
+                        guard !archetype.isCellActive(row: row, col: col, rows: rows, cols: cols) else { continue }
+                        let rect = CGRect(
+                            x: CGFloat(col) * cellSize + inactiveInset,
+                            y: CGFloat(row) * cellSize + inactiveInset,
+                            width: cellSize - inactiveInset * 2,
+                            height: cellSize - inactiveInset * 2
+                        )
+                        let path = Path(roundedRect: rect, cornerRadius: inactiveCorner)
+                        context.fill(path, with: .color(worldTheme.trackEdge.opacity(0.32)))
+                        context.fill(path, with: .color(Theme.road.opacity(0.14)))
+                        context.stroke(path, with: .color(Theme.ink.opacity(0.10)), lineWidth: 0.8)
+
+                        let dotRect = CGRect(
+                            x: (CGFloat(col) + 0.5) * cellSize - dotRadius,
+                            y: (CGFloat(row) + 0.5) * cellSize - dotRadius,
+                            width: dotRadius * 2,
+                            height: dotRadius * 2
+                        )
+                        context.fill(Path(ellipseIn: dotRect), with: .color(Theme.inkSoft.opacity(0.11)))
+                    }
+                }
+
+                // Pass 2: Seamless raised limestone parking deck (isCellActive)
+                for row in lotBounds.minRow...lotBounds.maxRow {
+                    for col in lotBounds.minCol...lotBounds.maxCol {
+                        guard archetype.isCellActive(row: row, col: col, rows: rows, cols: cols) else { continue }
+                        let x = CGFloat(col) * cellSize
+                        let y = CGFloat(row) * cellSize
+                        let activeRect = CGRect(
+                            x: x - 0.35,
+                            y: y - 0.35,
+                            width: cellSize + 0.70,
+                            height: cellSize + 0.70
+                        )
+                        context.fill(Path(activeRect), with: .color(Theme.track.opacity(0.56)))
+                    }
+                }
+
+                // Pass 3: Interior hairline seams + exposed silhouette rims & 2.5D bottom slab lip
+                for row in lotBounds.minRow...lotBounds.maxRow {
+                    for col in lotBounds.minCol...lotBounds.maxCol {
+                        guard archetype.isCellActive(row: row, col: col, rows: rows, cols: cols) else { continue }
+                        let x = CGFloat(col) * cellSize
+                        let y = CGFloat(row) * cellSize
+
+                        let topActive = archetype.isCellActive(row: row - 1, col: col, rows: rows, cols: cols)
+                        let leftActive = archetype.isCellActive(row: row, col: col - 1, rows: rows, cols: cols)
+                        let rightActive = archetype.isCellActive(row: row, col: col + 1, rows: rows, cols: cols)
+                        let bottomActive = archetype.isCellActive(row: row + 1, col: col, rows: rows, cols: cols)
+
+                        // Shared interior tile seams
+                        if rightActive && col < lotBounds.maxCol {
+                            var seam = Path()
+                            seam.move(to: CGPoint(x: x + cellSize, y: y))
+                            seam.addLine(to: CGPoint(x: x + cellSize, y: y + cellSize))
+                            context.stroke(seam, with: .color(Theme.inkFaint.opacity(0.14)), lineWidth: 0.5)
+                        }
+                        if bottomActive && row < lotBounds.maxRow {
+                            var seam = Path()
+                            seam.move(to: CGPoint(x: x, y: y + cellSize))
+                            seam.addLine(to: CGPoint(x: x + cellSize, y: y + cellSize))
+                            context.stroke(seam, with: .color(Theme.inkFaint.opacity(0.14)), lineWidth: 0.5)
+                        }
+
+                        // Exposed top or left bevel highlight
+                        if !topActive {
+                            var edge = Path()
+                            edge.move(to: CGPoint(x: x, y: y))
+                            edge.addLine(to: CGPoint(x: x + cellSize, y: y))
+                            context.stroke(edge, with: .color(Color.white.opacity(0.74)), lineWidth: 1.25)
+                        }
+                        if !leftActive {
+                            var edge = Path()
+                            edge.move(to: CGPoint(x: x, y: y))
+                            edge.addLine(to: CGPoint(x: x, y: y + cellSize))
+                            context.stroke(edge, with: .color(Color.white.opacity(0.74)), lineWidth: 1.25)
+                        }
+
+                        // Exposed right shadow edge
+                        if !rightActive {
+                            var edge = Path()
+                            edge.move(to: CGPoint(x: x + cellSize, y: y))
+                            edge.addLine(to: CGPoint(x: x + cellSize, y: y + cellSize))
+                            context.stroke(edge, with: .color(Theme.ink.opacity(0.20)), lineWidth: 1.0)
+                        }
+
+                        // Exposed bottom 2.5D slab skirt + lower edge stroke
+                        if !bottomActive {
+                            let skirtRect = CGRect(x: x, y: y + cellSize, width: cellSize, height: 2.4)
+                            context.fill(Path(skirtRect), with: .color(Theme.road.opacity(0.30)))
+                            var edge = Path()
+                            edge.move(to: CGPoint(x: x, y: y + cellSize))
+                            edge.addLine(to: CGPoint(x: x + cellSize, y: y + cellSize))
+                            context.stroke(edge, with: .color(Theme.ink.opacity(0.22)), lineWidth: 1.0)
+                        }
+                    }
+                }
+
+                // Pass 4: Recessed matte asphalt stall footprint for each vehicle (visible underneath as vehicles depart)
                 let inset: CGFloat = 1.4
                 let corner = max(4.0, cellSize * 0.26)
                 for bus in allBuses {
@@ -253,6 +364,7 @@ struct LotArchitecturalPadView: View {
             .frame(width: gridW, height: gridH)
         }
         .frame(width: gridW, height: gridH)
+        .allowsHitTesting(false)
     }
 
     private func computeLotBounds() -> (minRow: Int, maxRow: Int, minCol: Int, maxCol: Int) {
@@ -544,5 +656,130 @@ struct LinkedTandemBridgeView: View {
         .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
         .position(x: midX, y: midY)
         .allowsHitTesting(false)
+    }
+}
+
+/// Recessed motorized Moving Runway shuttle conveyor track (Levels 20+):
+/// Renders metallic rails, perpendicular slate bed, per-cell directional chevrons, and gold/slate end bumpers.
+struct MovingRunwayTrackView: View {
+    let runway: MovingRunway
+    let cellSize: CGFloat
+    let onTap: () -> Void
+
+    var body: some View {
+        if let bounds = trackBounds {
+            let spanCols = bounds.maxCol - bounds.minCol + 1
+            let spanRows = bounds.maxRow - bounds.minRow + 1
+            let isHorizontal = runway.direction.isHorizontal
+            let inset: CGFloat = 1.2
+            let trackW = max(8, CGFloat(spanCols) * cellSize - inset * 2)
+            let trackH = max(8, CGFloat(spanRows) * cellSize - inset * 2)
+            let centerX = (CGFloat(bounds.minCol) + CGFloat(spanCols) * 0.5) * cellSize
+            let centerY = (CGFloat(bounds.minRow) + CGFloat(spanRows) * 0.5) * cellSize
+            let cornerRadius = max(4.5, cellSize * 0.24)
+            let bumperThickness: CGFloat = 3.2
+            let bumperSpan = cellSize * 0.66
+            let leadingIsEndBumper = (runway.direction == .right || runway.direction == .down)
+
+            ZStack {
+                // Recessed trough base
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Theme.ink.opacity(0.08))
+
+                // Neutral slate conveyor track bed perpendicular to the runway axis
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Theme.road.opacity(0.46), Theme.slot.opacity(0.62)],
+                            startPoint: isHorizontal ? .top : .leading,
+                            endPoint: isHorizontal ? .bottom : .trailing
+                        )
+                    )
+
+                // Outer metallic rails
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Theme.slotEdge.opacity(0.88), lineWidth: 1.4)
+
+                // Inner channel groove
+                RoundedRectangle(cornerRadius: max(3.0, cornerRadius - 1.4), style: .continuous)
+                    .strokeBorder(Theme.ink.opacity(0.24), lineWidth: 0.75)
+                    .padding(1.4)
+
+                // Per-cell directional chevrons
+                ForEach(runway.cells, id: \.self) { cell in
+                    let localX = (CGFloat(cell.col - bounds.minCol) + 0.5) * cellSize - inset
+                    let localY = (CGFloat(cell.row - bounds.minRow) + 0.5) * cellSize - inset
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: max(6.5, cellSize * 0.30), weight: .heavy))
+                        .foregroundStyle(Theme.track.opacity(0.74))
+                        .shadow(color: Theme.ink.opacity(0.20), radius: 0.6, y: 0.5)
+                        .rotationEffect(runway.direction.rotationAngle)
+                        .position(x: localX, y: localY)
+                }
+
+                // End-bumper caps (leading bumper gold, trailing bumper slate)
+                if isHorizontal {
+                    HStack {
+                        bumperCap(
+                            isLeading: !leadingIsEndBumper,
+                            width: bumperThickness,
+                            height: bumperSpan
+                        )
+                        Spacer(minLength: 0)
+                        bumperCap(
+                            isLeading: leadingIsEndBumper,
+                            width: bumperThickness,
+                            height: bumperSpan
+                        )
+                    }
+                    .padding(.horizontal, 2.2)
+                } else {
+                    VStack {
+                        bumperCap(
+                            isLeading: !leadingIsEndBumper,
+                            width: bumperSpan,
+                            height: bumperThickness
+                        )
+                        Spacer(minLength: 0)
+                        bumperCap(
+                            isLeading: leadingIsEndBumper,
+                            width: bumperSpan,
+                            height: bumperThickness
+                        )
+                    }
+                    .padding(.vertical, 2.2)
+                }
+            }
+            .frame(width: trackW, height: trackH)
+            .contentShape(Rectangle())
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: runway.direction)
+            .position(x: centerX, y: centerY)
+            .onTapGesture(perform: onTap)
+        }
+    }
+
+    private func bumperCap(isLeading: Bool, width: CGFloat, height: CGFloat) -> some View {
+        Capsule()
+            .fill(isLeading ? Theme.gold.opacity(0.90) : Theme.slotEdge.opacity(0.78))
+            .overlay(
+                Capsule()
+                    .strokeBorder(Theme.ink.opacity(0.32), lineWidth: 0.75)
+            )
+            .frame(width: width, height: height)
+    }
+
+    private var trackBounds: (minRow: Int, maxRow: Int, minCol: Int, maxCol: Int)? {
+        guard let first = runway.cells.first else { return nil }
+        var minR = first.row
+        var maxR = first.row
+        var minC = first.col
+        var maxC = first.col
+        for cell in runway.cells {
+            if cell.row < minR { minR = cell.row }
+            if cell.row > maxR { maxR = cell.row }
+            if cell.col < minC { minC = cell.col }
+            if cell.col > maxC { maxC = cell.col }
+        }
+        return (minR, maxR, minC, maxC)
     }
 }

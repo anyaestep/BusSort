@@ -1503,4 +1503,396 @@ struct BusSortTests {
         engine.suspendAudioIfNeeded()
         #expect(!engine.isAudioEngineRunning)
     }
+
+    @Test("Turbo Bonus Bay only picks colors from remaining buses and refreshes when a color leaves the lot")
+    @MainActor
+    func testTurboBayColorAlwaysMatchesRemainingBusesAndRefreshesOnDispatch() {
+        let crimsonBus = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let cobaltBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 5), GridCoord(row: 3, col: 5)]
+        )
+        let config = LevelConfig(
+            levelNumber: 25,
+            gridRows: 10,
+            gridCols: 10,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        // Emerald passengers are first in the circle, but NO emerald bus remains in the lot.
+        let level = GeneratedLevel(
+            config: config,
+            buses: [crimsonBus, cobaltBus],
+            circlePassengers: [
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 1),
+                Passenger(color: .cobalt, queueIndex: -1, circleSlot: 2)
+            ],
+            queues: [[], []],
+            solutionOrder: [crimsonBus.id, cobaltBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 25, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        #expect(vm.turboBayIndex == 2)
+        // Must NOT pick .emerald (no remaining emerald bus); should pick .crimson (earliest passenger-matched remaining bus)
+        #expect(vm.turboBayColor == .crimson)
+
+        // Dispatch the only crimson bus into regular bay 1 (NOT turbo bay 2)
+        // Note: crimsonBus boards immediately and departs because crimson passenger is in circle.
+        #expect(vm.tapBus(crimsonBus.id) == true)
+        // Turbo bay must immediately refresh away from .crimson to the only remaining bus color (.cobalt)
+        #expect(vm.turboBayColor == .cobalt)
+
+        // Occupy bay 1 with a dummy state or just tap cobaltBus — wait: crimsonBus departed bay 1,
+        // so let's test dispatching a bus into bay 2 when bay 1 is occupied.
+        // Setup a second scenario where bay 1 is full (unmatched) so cobaltBus lands in turbo bay 2.
+        let amberBus = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let violetBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 5), GridCoord(row: 3, col: 5)]
+        )
+        let level2 = GeneratedLevel(
+            config: config,
+            buses: [amberBus, violetBus],
+            circlePassengers: [
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 0)
+            ],
+            queues: [[], []],
+            solutionOrder: [amberBus.id, violetBus.id]
+        )
+        vm.applyGeneratedLevel(level2)
+        #expect(vm.turboBayIndex == 2)
+        #expect(vm.turboBayColor == .amber)
+
+        // Dispatch amberBus into bay 1 (stays parked since only emerald passengers exist)
+        let coinsBefore = vm.coins
+        #expect(vm.tapBus(amberBus.id) == true)
+        #expect(vm.holdingBays[1] == amberBus.id)
+        // No amber bus left in lot -> turboBayColor immediately refreshes to .cobalt
+        #expect(vm.turboBayColor == .cobalt)
+        #expect(vm.coins == coinsBefore)
+
+        // Dispatch violetBus into bay 2 (the Turbo Bay!) -> earns +25 coins, then clears to nil since no buses remain
+        #expect(vm.tapBus(violetBus.id) == true)
+        #expect(vm.holdingBays[2] == violetBus.id)
+        #expect(vm.coins == coinsBefore + 25)
+        #expect(vm.turboBayColor == nil)
+    }
+
+    @Test("Turbo Bonus Bay preserves color during animated drive into Turbo Bay and self-heals stale saved color")
+    @MainActor
+    func testTurboBayColorAnimatedMatchAndPersistenceSelfHeal() async throws {
+        let amberBus = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let cobaltBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 5), GridCoord(row: 3, col: 5)]
+        )
+        let config = LevelConfig(
+            levelNumber: 25,
+            gridRows: 10,
+            gridCols: 10,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [amberBus, cobaltBus],
+            circlePassengers: [Passenger(color: .emerald, queueIndex: -1, circleSlot: 0)],
+            queues: [[], []],
+            solutionOrder: [amberBus.id, cobaltBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 25, animationsEnabled: true, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+        #expect(vm.turboBayIndex == 2)
+        #expect(vm.turboBayColor == .amber)
+
+        // Dispatch amberBus into bay 1 -> immediately refreshes turboBayColor to .cobalt
+        #expect(vm.tapBus(amberBus.id) == true)
+        #expect(vm.turboBayColor == .cobalt)
+
+        // Dispatch cobaltBus into turbo bay 2 while animations are enabled:
+        // turboBayColor must stay .cobalt during the in-flight drive so arrival awards +25 coins
+        let coinsBefore = vm.coins
+        #expect(vm.tapBus(cobaltBus.id) == true)
+        #expect(vm.turboBayColor == .cobalt)
+
+        for _ in 0..<40 where !vm.activeBusTransits.isEmpty {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(vm.activeBusTransits.isEmpty)
+        #expect(vm.coins == coinsBefore + 25)
+        #expect(vm.turboBayColor == nil)
+
+        // Persistence self-heal: a saved state with stale turboBayColor (.emerald) heals to .cobalt
+        let suiteName = "BusSortTest.TurboHeal.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storageKey = "test.turbo.heal"
+
+        let staleActive = SavedActiveLevelState(
+            config: config,
+            seed: 42,
+            buses: [cobaltBus],
+            obstacles: [],
+            tunnels: [],
+            barriers: [],
+            turboBayIndex: 2,
+            turboBayColor: .emerald,
+            holdingBays: [nil, nil, nil, nil, nil],
+            circlePassengers: [Passenger(color: .emerald, queueIndex: -1, circleSlot: 0)],
+            queues: [[], []],
+            solutionOrder: [cobaltBus.id],
+            totalPassengersInLevel: 3,
+            totalBoardedPassengers: 0,
+            departedBusCount: 0,
+            boostersUsedInCurrentLevel: 0
+        )
+        let snapshot = SavedGameProgress(
+            currentLevel: 25,
+            highestUnlockedLevel: 25,
+            completedLevels: [],
+            levelStars: [:],
+            isSoundEnabled: true,
+            isZenMode: false,
+            coins: 100,
+            boosterCounts: [:],
+            customCapacityFilter: [3, 9, 18, 27],
+            activeLevel: staleActive,
+            busVisualStyle: .clayExtruded
+        )
+        GameProgressStore.save(snapshot, key: storageKey, defaults: defaults)
+
+        let restoredVM = GameViewModel(
+            levelNumber: nil,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        #expect(restoredVM.turboBayIndex == 2)
+        #expect(restoredVM.turboBayColor == .cobalt)
+    }
+
+    @Test("All 6 new weird grid layouts (Levels 11-16) generate valid, capacity-matched, 100% solvable levels covering all 16 archetypes")
+    @MainActor
+    func testSixWeirdLayoutsGenerateSolvableLevels() {
+        #expect(LevelLayoutArchetype.allCases.count == 16)
+        let cycledArchetypes = (1...16).map { LevelLayoutArchetype.forLevel($0) }
+        #expect(cycledArchetypes == LevelLayoutArchetype.allCases)
+
+        let weirdLevels: [(level: Int, archetype: LevelLayoutArchetype)] = [
+            (11, .spiralCanyon),
+            (12, .twinChasm),
+            (13, .pinwheelHub),
+            (14, .zigzagStaircase),
+            (15, .archipelago),
+            (16, .pierDocks)
+        ]
+
+        for entry in weirdLevels {
+            let generated = LevelGenerator.generate(
+                levelNumber: entry.level,
+                customSeed: UInt64(9000 + entry.level)
+            )
+            #expect(generated.config.layoutArchetype == entry.archetype)
+            #expect(!generated.buses.isEmpty)
+
+            // Verify capacity-to-passenger parity across all buses (including any tunnel queues)
+            var expectedTriadsByColor: [PassengerColor: Int] = [:]
+            let allBuses = generated.buses + generated.tunnels.flatMap(\.queuedBuses)
+            for bus in allBuses {
+                #expect(Bus.allValidCapacities.contains(bus.capacity))
+                #expect(bus.cells.count == Bus.gridLength(forCapacity: bus.capacity))
+                expectedTriadsByColor[bus.color, default: 0] += bus.primaryCapacity / LevelConfig.groupBatchSize
+                if let sec = bus.secondaryColor {
+                    expectedTriadsByColor[sec, default: 0] += bus.secondaryCapacity / LevelConfig.groupBatchSize
+                }
+            }
+            var actualTriadsByColor: [PassengerColor: Int] = [:]
+            for p in generated.circlePassengers {
+                actualTriadsByColor[p.color, default: 0] += 1
+            }
+            for q in generated.queues {
+                for p in q {
+                    actualTriadsByColor[p.color, default: 0] += 1
+                }
+            }
+            #expect(actualTriadsByColor == expectedTriadsByColor)
+
+            // Verify 100% solvable without boosters both via verifier and live GameViewModel replay
+            #expect(LevelGenerator.verifySolvableWithoutBoosters(generated) == true)
+
+            let vm = GameViewModel(
+                levelNumber: entry.level,
+                animationsEnabled: false,
+                persistenceEnabled: false
+            )
+            vm.applyGeneratedLevel(generated)
+
+            var dispatchedViaLink = Set<UUID>()
+            for busID in generated.solutionOrder {
+                if dispatchedViaLink.contains(busID) {
+                    continue
+                }
+                if let bus = vm.bus(for: busID),
+                   let groupID = bus.linkedGroupID,
+                   let partner = vm.buses.first(where: { $0.id != busID && $0.linkedGroupID == groupID && $0.state == .inLot }) {
+                    dispatchedViaLink.insert(partner.id)
+                }
+                #expect(vm.tapBus(busID) == true)
+            }
+
+            #expect(vm.status == .won)
+            #expect(vm.remainingPassengersCount == 0)
+            #expect(vm.remainingBusesInLotCount == 0)
+        }
+    }
+
+    @Test("Moving Runway shifts riding buses 1 tile per move, bounces off bumpers, restores on Undo, explains on tap, and decodes legacy JSON")
+    @MainActor
+    func testMovingRunwayShiftsBusesBouncesOffBumpersRestoresOnUndoAndExplainsOnTap() throws {
+        let runwayCells = [
+            GridCoord(row: 6, col: 4),
+            GridCoord(row: 6, col: 5),
+            GridCoord(row: 6, col: 6),
+            GridCoord(row: 6, col: 7)
+        ]
+        let runway = MovingRunway(cells: runwayCells, direction: .right)
+
+        let riderBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .right,
+            cells: [GridCoord(row: 6, col: 4), GridCoord(row: 6, col: 5)]
+        )
+        let trigger1 = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let trigger2 = Bus(
+            color: .emerald,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 9), GridCoord(row: 3, col: 9)]
+        )
+        let trigger3 = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 12), GridCoord(row: 3, col: 12)]
+        )
+
+        let config = LevelConfig(
+            levelNumber: 20,
+            gridRows: 16,
+            gridCols: 16,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 4,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [riderBus, trigger1, trigger2, trigger3],
+            runways: [runway],
+            circlePassengers: [
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 1),
+                Passenger(color: .amber, queueIndex: -1, circleSlot: 2),
+                Passenger(color: .cobalt, queueIndex: -1, circleSlot: 3)
+            ],
+            queues: [[], []],
+            solutionOrder: [trigger1.id, trigger2.id, trigger3.id, riderBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 20, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // 1. Tap-to-explain banner on runway track
+        vm.tapRunway(runway.id)
+        #expect(vm.statusBannerMessage?.contains("Moving Runway") == true)
+
+        // 2. Deterministic 1-cell shift right on dispatch #1
+        #expect(vm.tapBus(trigger1.id) == true)
+        #expect(vm.bus(for: riderBus.id)?.cells == [GridCoord(row: 6, col: 5), GridCoord(row: 6, col: 6)])
+        #expect(vm.runways.first?.direction == .right)
+
+        // 3. Deterministic 1-cell shift right on dispatch #2 (now flush with right bumper at col 7)
+        #expect(vm.tapBus(trigger2.id) == true)
+        #expect(vm.bus(for: riderBus.id)?.cells == [GridCoord(row: 6, col: 6), GridCoord(row: 6, col: 7)])
+        #expect(vm.runways.first?.direction == .right)
+
+        // 4. Bumper bounce at track end on dispatch #3 -> direction flips to .left and shifts 1 tile left
+        #expect(vm.tapBus(trigger3.id) == true)
+        #expect(vm.runways.first?.direction == .left)
+        #expect(vm.bus(for: riderBus.id)?.cells == [GridCoord(row: 6, col: 5), GridCoord(row: 6, col: 6)])
+
+        // 5. Undo restores exact bus position AND pre-bounce runway direction (.right)
+        #expect(vm.canUndo == true)
+        vm.activateBooster(.undoTow)
+        #expect(vm.bus(for: trigger3.id)?.state == .inLot)
+        #expect(vm.runways.first?.direction == .right)
+        #expect(vm.bus(for: riderBus.id)?.cells == [GridCoord(row: 6, col: 6), GridCoord(row: 6, col: 7)])
+
+        // 6. Legacy JSON decoding backward compatibility (missing "runways" key)
+        let encodedLevel = try JSONEncoder().encode(level)
+        var levelDict = try #require(JSONSerialization.jsonObject(with: encodedLevel) as? [String: Any])
+        levelDict.removeValue(forKey: "runways")
+        let legacyLevelData = try JSONSerialization.data(withJSONObject: levelDict)
+        let decodedLegacyLevel = try JSONDecoder().decode(GeneratedLevel.self, from: legacyLevelData)
+        #expect(decodedLegacyLevel.runways.isEmpty)
+
+        let activeState = SavedActiveLevelState(
+            config: config,
+            seed: 2020,
+            buses: [riderBus],
+            obstacles: [],
+            tunnels: [],
+            barriers: [],
+            runways: [runway],
+            holdingBays: [nil, nil, nil, nil, nil],
+            circlePassengers: [Passenger(color: .cobalt, queueIndex: -1, circleSlot: 0)],
+            queues: [[], []],
+            solutionOrder: [riderBus.id],
+            totalPassengersInLevel: 3,
+            totalBoardedPassengers: 0,
+            departedBusCount: 0
+        )
+        let encodedActive = try JSONEncoder().encode(activeState)
+        var activeDict = try #require(JSONSerialization.jsonObject(with: encodedActive) as? [String: Any])
+        activeDict.removeValue(forKey: "runways")
+        let legacyActiveData = try JSONSerialization.data(withJSONObject: activeDict)
+        let decodedLegacyActive = try JSONDecoder().decode(SavedActiveLevelState.self, from: legacyActiveData)
+        #expect(decodedLegacyActive.runways == nil)
+    }
 }

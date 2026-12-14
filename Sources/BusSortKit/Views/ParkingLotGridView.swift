@@ -31,10 +31,15 @@ public struct ParkingLotGridView: View {
                 // 1. Perimeter Ring Road + Architectural Silhouette Pad (strictly hugging this level's buses)
                 LotArchitecturalPadView(
                     allBuses: viewModel.buses,
-                    extraCoords: viewModel.obstacles + viewModel.tunnels.map(\.coord) + viewModel.barriers.map(\.coord),
+                    extraCoords: viewModel.obstacles
+                        + viewModel.tunnels.map(\.coord)
+                        + viewModel.barriers.map(\.coord)
+                        + viewModel.runways.flatMap(\.cells),
                     rows: rows,
                     cols: cols,
-                    cellSize: cellSize
+                    cellSize: cellSize,
+                    archetype: viewModel.levelConfig.layoutArchetype,
+                    worldTheme: viewModel.worldTheme
                 )
                 .frame(width: gridWidth, height: gridHeight)
 
@@ -65,6 +70,18 @@ public struct ParkingLotGridView: View {
         let linkedPairs = computeLinkedPairs(inLotBuses: inLotBuses)
 
         ZStack(alignment: .topLeading) {
+            // Layer 0.5: Moving Runway shuttle conveyor tracks (Levels 20+)
+            ForEach(viewModel.runways) { runway in
+                MovingRunwayTrackView(
+                    runway: runway,
+                    cellSize: cellSize,
+                    onTap: {
+                        viewModel.tapRunway(runway.id)
+                    }
+                )
+                .zIndex(0.10)
+            }
+
             // Layer 1a: Recessed lavender-limestone bay wells under Underground buses (`bus.layer > 0`)
             ForEach(inLotBuses.filter { $0.layer > 0 }) { bus in
                 let bounds = bus.gridBounds

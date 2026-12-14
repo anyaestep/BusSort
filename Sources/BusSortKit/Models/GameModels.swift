@@ -590,6 +590,27 @@ public struct ColorBarrier: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+/// A 1-cell-wide turn-based shuttle conveyor track on the parking lot (Levels 20+):
+/// After every bus dispatch, surface buses riding entirely inside `cells` shift by 1 cell
+/// along `direction`, reversing cleanly off track bumpers.
+public struct MovingRunway: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    /// Ordered contiguous 1-cell-wide strip along a single row or column.
+    public var cells: [GridCoord]
+    /// Current shift direction along the runway axis (reverses off track bumpers).
+    public var direction: GridDirection
+
+    public init(
+        id: UUID = UUID(),
+        cells: [GridCoord],
+        direction: GridDirection
+    ) {
+        self.id = id
+        self.cells = cells
+        self.direction = direction
+    }
+}
+
 /// Complete generated level layout ready for gameplay.
 public struct GeneratedLevel: Equatable, Codable, Sendable {
     public let config: LevelConfig
@@ -597,6 +618,7 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
     public var obstacles: [GridCoord]
     public var tunnels: [GarageTunnel]
     public var barriers: [ColorBarrier]
+    public let runways: [MovingRunway]
     public var circlePassengers: [Passenger]
     public var queues: [[Passenger]]
     public let solutionOrder: [UUID]
@@ -607,6 +629,7 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         obstacles: [GridCoord] = [],
         tunnels: [GarageTunnel] = [],
         barriers: [ColorBarrier] = [],
+        runways: [MovingRunway] = [],
         circlePassengers: [Passenger] = [],
         queues: [[Passenger]],
         solutionOrder: [UUID]
@@ -616,13 +639,14 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         self.obstacles = obstacles
         self.tunnels = tunnels
         self.barriers = barriers
+        self.runways = runways
         self.circlePassengers = circlePassengers
         self.queues = queues
         self.solutionOrder = solutionOrder
     }
 
     private enum CodingKeys: String, CodingKey {
-        case config, buses, obstacles, tunnels, barriers, circlePassengers, queues, solutionOrder
+        case config, buses, obstacles, tunnels, barriers, runways, circlePassengers, queues, solutionOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -632,6 +656,7 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         self.obstacles = try c.decodeIfPresent([GridCoord].self, forKey: .obstacles) ?? []
         self.tunnels = try c.decodeIfPresent([GarageTunnel].self, forKey: .tunnels) ?? []
         self.barriers = try c.decodeIfPresent([ColorBarrier].self, forKey: .barriers) ?? []
+        self.runways = try c.decodeIfPresent([MovingRunway].self, forKey: .runways) ?? []
         self.circlePassengers = try c.decodeIfPresent([Passenger].self, forKey: .circlePassengers) ?? []
         self.queues = try c.decode([[Passenger]].self, forKey: .queues)
         self.solutionOrder = try c.decode([UUID].self, forKey: .solutionOrder)

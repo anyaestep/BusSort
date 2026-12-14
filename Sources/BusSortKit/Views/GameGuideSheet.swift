@@ -257,6 +257,50 @@ struct GameGuideSheet: View {
                         }
 
                         guideRow(
+                            title: "Moving Runway (Level 20+)",
+                            subtitle: "Motorized shuttle lane that shifts buses riding on it by 1 tile after every move and bounces back off its end bumpers."
+                        ) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Theme.road.opacity(0.46), Theme.slot.opacity(0.62)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(Theme.slotEdge.opacity(0.88), lineWidth: 1.2)
+                                    )
+
+                                HStack(spacing: 4) {
+                                    Capsule()
+                                        .fill(Theme.slotEdge)
+                                        .frame(width: 2.6, height: 13)
+
+                                    Spacer(minLength: 0)
+
+                                    HStack(spacing: 5) {
+                                        ForEach(0..<3, id: \.self) { _ in
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 7.5, weight: .black))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+
+                                    Spacer(minLength: 0)
+
+                                    Capsule()
+                                        .fill(Theme.gold)
+                                        .frame(width: 2.6, height: 13)
+                                }
+                                .padding(.horizontal, 3)
+                            }
+                            .frame(width: 56, height: 22)
+                        }
+
+                        guideRow(
                             title: "Linked Tandem Pair (Level 45+)",
                             subtitle: "Two buses joined by a gold coupler launch together! Make sure BOTH exit paths are clear and 2 bays are open."
                         ) {

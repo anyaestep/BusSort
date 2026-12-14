@@ -250,6 +250,102 @@ enum LotGameplayRules {
         return spawnedTunnelIDs
     }
 
+    /// Shifts `.inLot`, `layer == 0` buses riding entirely inside each `MovingRunway` by 1 cell along
+    /// `runway.direction`, reversing `runway.direction` off track bumpers when the leading riding bus
+    /// would step outside `runway.cells`. Returns the IDs of buses that shifted.
+    @discardableResult
+    static func advanceMovingRunways(
+        runways: inout [MovingRunway],
+        buses: inout [Bus],
+        obstacles: [GridCoord],
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier]
+    ) -> Set<UUID> {
+        guard !runways.isEmpty else { return [] }
+
+        var staticBlocked = Set<GridCoord>(obstacles)
+        for tunnel in tunnels {
+            staticBlocked.insert(tunnel.coord)
+        }
+        for barrier in barriers where !barrier.isOpen {
+            staticBlocked.insert(barrier.coord)
+        }
+
+        var surfaceOwnerByCell: [GridCoord: Int] = [:]
+        for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+            for cell in bus.cells {
+                surfaceOwnerByCell[cell] = idx
+            }
+        }
+
+        func frontProjection(for bus: Bus, along dir: GridDirection) -> Int {
+            let dRow = dir.rowDelta
+            let dCol = dir.colDelta
+            var best = Int.min
+            for cell in bus.cells {
+                let p = cell.row * dRow + cell.col * dCol
+                if p > best { best = p }
+            }
+            return best
+        }
+
+        var shiftedBusIDs = Set<UUID>()
+
+        for rIdx in runways.indices {
+            let trackSet = Set(runways[rIdx].cells)
+            guard !trackSet.isEmpty else { continue }
+
+            let ridingIndices = buses.indices.filter { idx in
+                let b = buses[idx]
+                return b.state == .inLot &&
+                    b.layer == 0 &&
+                    !b.cells.isEmpty &&
+                    b.cells.allSatisfy { trackSet.contains($0) }
+            }
+            guard !ridingIndices.isEmpty else { continue }
+
+            var dir = runways[rIdx].direction
+            var ordered = ridingIndices.sorted {
+                frontProjection(for: buses[$0], along: dir) > frontProjection(for: buses[$1], along: dir)
+            }
+
+            if let leadIdx = ordered.first,
+               buses[leadIdx].cells.contains(where: { !trackSet.contains($0.step(dir)) }) {
+                dir = dir.opposite
+                runways[rIdx].direction = dir
+                ordered = ridingIndices.sorted {
+                    frontProjection(for: buses[$0], along: dir) > frontProjection(for: buses[$1], along: dir)
+                }
+            }
+
+            for busIdx in ordered {
+                let currentCells = buses[busIdx].cells
+                let destCells = currentCells.map { $0.step(dir) }
+                let canMove = destCells.allSatisfy { dest in
+                    guard trackSet.contains(dest), !staticBlocked.contains(dest) else { return false }
+                    if let owner = surfaceOwnerByCell[dest], owner != busIdx {
+                        return false
+                    }
+                    return true
+                }
+                guard canMove else { continue }
+
+                for oldCell in currentCells {
+                    if surfaceOwnerByCell[oldCell] == busIdx {
+                        surfaceOwnerByCell.removeValue(forKey: oldCell)
+                    }
+                }
+                buses[busIdx].cells = destCells
+                for newCell in destCells {
+                    surfaceOwnerByCell[newCell] = busIdx
+                }
+                shiftedBusIDs.insert(buses[busIdx].id)
+            }
+        }
+
+        return shiftedBusIDs
+    }
+
     /// Returns the currently reachable passenger colors respecting the active queue and Strict Boarding Gate window.
     static func reachablePassengerColors(
         circlePassengers: [Passenger],

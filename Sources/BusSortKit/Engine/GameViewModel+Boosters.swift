@@ -201,6 +201,7 @@ extension GameViewModel {
             departureChainCount: departureChainCount,
             tunnels: tunnels,
             barriers: barriers,
+            runways: runways,
             turboBayIndex: turboBayIndex,
             turboBayColor: turboBayColor
         )
@@ -228,8 +229,10 @@ extension GameViewModel {
             self.departureChainCount = last.departureChainCount
             self.tunnels = last.tunnels
             self.barriers = last.barriers
+            self.runways = last.runways
             self.turboBayIndex = last.turboBayIndex
             self.turboBayColor = last.turboBayColor
+            self.refreshTurboBayColorIfStale()
             self.isFeverMode = last.departureChainCount >= 2
             self.status = .playing
             clearTransientFeedback()

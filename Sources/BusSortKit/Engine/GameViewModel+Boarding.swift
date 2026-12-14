@@ -416,13 +416,80 @@ extension GameViewModel {
 
     // MARK: - Turbo Bay & Wildcard Helpers
 
-    /// Selects the next Turbo Dock Bay color from reachable circle passengers or remaining `.inLot` buses,
-    /// preferring a color distinct from `previous`.
+    /// Collects the colors of all remaining dispatchable buses (`.inLot` buses on any layer and tunnel-queued buses).
+    func remainingDispatchableBusColors() -> (visibleTopLayer: Set<PassengerColor>, all: Set<PassengerColor>, hasWildcard: Bool) {
+        var visibleTopLayer: Set<PassengerColor> = []
+        var all: Set<PassengerColor> = []
+        var hasWildcard = false
+
+        for bus in buses where bus.state == .inLot {
+            if bus.isUnassignedWildcard {
+                hasWildcard = true
+                continue
+            }
+            all.insert(bus.color)
+            if let sec = bus.secondaryColor { all.insert(sec) }
+            if bus.layer == 0 && !bus.isMystery {
+                visibleTopLayer.insert(bus.color)
+                if let sec = bus.secondaryColor { visibleTopLayer.insert(sec) }
+            }
+        }
+        for tunnel in tunnels {
+            for bus in tunnel.queuedBuses {
+                if bus.isUnassignedWildcard {
+                    hasWildcard = true
+                    continue
+                }
+                all.insert(bus.color)
+                if let sec = bus.secondaryColor { all.insert(sec) }
+            }
+        }
+        return (visibleTopLayer, all, hasWildcard)
+    }
+
+    /// Ensures `turboBayColor` always matches at least one remaining dispatchable bus (`.inLot` or queued in a tunnel),
+    /// unless a matching bus is already in-flight driving into `turboBayIndex`.
+    func refreshTurboBayColorIfStale() {
+        guard let targetBay = turboBayIndex else { return }
+        if let current = turboBayColor {
+            let hasMatchingInFlightToTurboBay = buses.contains { bus in
+                if case .drivingToBay(let bayIdx) = bus.state, bayIdx == targetBay {
+                    return bus.acceptsColor(current)
+                }
+                return false
+            }
+            if hasMatchingInFlightToTurboBay {
+                return
+            }
+        }
+
+        let remaining = remainingDispatchableBusColors()
+        if remaining.all.isEmpty && !remaining.hasWildcard {
+            turboBayColor = nil
+            return
+        }
+        if let current = turboBayColor {
+            if remaining.all.contains(current) {
+                return
+            }
+            if remaining.all.isEmpty && remaining.hasWildcard {
+                return
+            }
+        }
+        turboBayColor = nextTurboBayColor(excluding: turboBayColor)
+    }
+
+    /// Selects the next Turbo Dock Bay color strictly from colors present on remaining dispatchable buses
+    /// (`.inLot` or queued in tunnels), prioritizing colors that also match reachable/upcoming passengers
+    /// and preferring a color distinct from `previous`.
     func nextTurboBayColor(excluding previous: PassengerColor?) -> PassengerColor? {
-        var orderedCandidates: [PassengerColor] = []
-        func appendUnique(_ color: PassengerColor) {
-            if !orderedCandidates.contains(color) {
-                orderedCandidates.append(color)
+        let remaining = remainingDispatchableBusColors()
+        guard !remaining.all.isEmpty || remaining.hasWildcard else { return nil }
+
+        var passengerPriority: [PassengerColor] = []
+        func appendUniquePassenger(_ color: PassengerColor) {
+            if !passengerPriority.contains(color) {
+                passengerPriority.append(color)
             }
         }
 
@@ -431,20 +498,50 @@ extension GameViewModel {
             let reachable = levelConfig.hasStrictBoardingGate
                 ? Array(sortedCircle.prefix(levelConfig.boardingGateWindow))
                 : sortedCircle
-            for p in reachable { appendUnique(p.color) }
-            for p in sortedCircle { appendUnique(p.color) }
+            for p in reachable { appendUniquePassenger(p.color) }
+            for p in sortedCircle { appendUniquePassenger(p.color) }
         }
         for line in queues {
-            for p in line { appendUnique(p.color) }
+            for p in line { appendUniquePassenger(p.color) }
         }
-        for bus in buses where bus.state == .inLot {
-            appendUnique(bus.color)
-            if let sec = bus.secondaryColor { appendUnique(sec) }
+
+        var orderedCandidates: [PassengerColor] = []
+        func appendUniqueCandidate(_ color: PassengerColor) {
+            if !orderedCandidates.contains(color) {
+                orderedCandidates.append(color)
+            }
+        }
+
+        // 1. Passenger-matched colors that exist on currently visible, non-mystery top-layer lot buses
+        for color in passengerPriority where remaining.visibleTopLayer.contains(color) {
+            appendUniqueCandidate(color)
+        }
+        // 2. Passenger-matched colors that exist on any remaining bus (including mystery, lower layer, or tunnel)
+        for color in passengerPriority where remaining.all.contains(color) {
+            appendUniqueCandidate(color)
+        }
+        // 3. Remaining visible top-layer lot bus colors in deterministic bus order
+        for bus in buses where bus.state == .inLot && !bus.isUnassignedWildcard && bus.layer == 0 && !bus.isMystery {
+            appendUniqueCandidate(bus.color)
+            if let sec = bus.secondaryColor { appendUniqueCandidate(sec) }
+        }
+        // 4. Any other remaining `.inLot` or tunnel bus colors
+        for bus in buses where bus.state == .inLot && !bus.isUnassignedWildcard {
+            appendUniqueCandidate(bus.color)
+            if let sec = bus.secondaryColor { appendUniqueCandidate(sec) }
         }
         for tunnel in tunnels {
-            for bus in tunnel.queuedBuses {
-                appendUnique(bus.color)
-                if let sec = bus.secondaryColor { appendUnique(sec) }
+            for bus in tunnel.queuedBuses where !bus.isUnassignedWildcard {
+                appendUniqueCandidate(bus.color)
+                if let sec = bus.secondaryColor { appendUniqueCandidate(sec) }
+            }
+        }
+        // 5. Fallback only if the sole remaining dispatchable bus(es) are unassigned wildcards
+        if orderedCandidates.isEmpty && remaining.hasWildcard {
+            for color in passengerPriority { appendUniqueCandidate(color) }
+            for bus in buses where bus.state == .inLot { appendUniqueCandidate(bus.color) }
+            for tunnel in tunnels {
+                for bus in tunnel.queuedBuses { appendUniqueCandidate(bus.color) }
             }
         }
 

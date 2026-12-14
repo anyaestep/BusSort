@@ -28,6 +28,12 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
     case tripleAvenues      // Lvl 8: 3 vertical 3-column avenues separated by open alleyways
     case diamondFortress    // Lvl 9 (HARD SPIKE): Diamond fortress with heavy 6 & 10 seat buses
     case grandTerminal      // Lvl 10 (SUPER HARD BOSS): Full 4-band / 3-road 12-column terminal gridlock
+    case spiralCanyon       // Lvl 11: Coiled nautilus silhouette with staggered inner corridors and central pocket
+    case twinChasm          // Lvl 12: Two wide left/right wings separated by a vertical canyon and two causeways
+    case pinwheelHub        // Lvl 13: Four asymmetric rotating blades around a central hub with corner cutouts
+    case zigzagStaircase    // Lvl 14: Diagonal stepped band sweeping top-left to bottom-right with overhanging ledges
+    case archipelago        // Lvl 15: Four compact corner islands separated by a central cross-channel
+    case pierDocks          // Lvl 16: Three long parallel piers separated by open water channels
 
     public static func forLevel(_ level: Int) -> LevelLayoutArchetype {
         let all = Self.allCases
@@ -46,6 +52,12 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
         case .tripleAvenues:      return "Triple Avenues"
         case .diamondFortress:    return "Diamond Fortress"
         case .grandTerminal:      return "Grand Terminal"
+        case .spiralCanyon:       return "Spiral Canyon"
+        case .twinChasm:          return "Twin Chasm"
+        case .pinwheelHub:        return "Pinwheel Hub"
+        case .zigzagStaircase:    return "Zigzag Terrace"
+        case .archipelago:        return "Archipelago"
+        case .pierDocks:          return "Pier Docks"
         }
     }
 
@@ -53,13 +65,13 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
         switch self {
         case .compactPlaza:
             return "WARMUP"
-        case .twinIslands, .hourglassVista:
+        case .twinIslands, .hourglassVista, .zigzagStaircase:
             return "NORMAL"
-        case .steppedPyramid, .courtyardRing, .chevronWings:
+        case .steppedPyramid, .courtyardRing, .chevronWings, .pinwheelHub, .pierDocks:
             return "MEDIUM"
-        case .tripleAvenues:
+        case .tripleAvenues, .spiralCanyon:
             return "CHALLENGING"
-        case .asymmetricTerminal, .diamondFortress:
+        case .asymmetricTerminal, .diamondFortress, .twinChasm, .archipelago:
             return "HARD SPIKE"
         case .grandTerminal:
             return "SUPER HARD"
@@ -79,6 +91,12 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
         case .tripleAvenues:      return 38
         case .diamondFortress:    return 42
         case .grandTerminal:      return 48
+        case .spiralCanyon:       return 36
+        case .twinChasm:          return 38
+        case .pinwheelHub:        return 34
+        case .zigzagStaircase:    return 32
+        case .archipelago:        return 36
+        case .pierDocks:          return 34
         }
     }
 
@@ -95,6 +113,12 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
         case .tripleAvenues:      return 4
         case .diamondFortress:    return 3
         case .grandTerminal:      return 3
+        case .spiralCanyon:       return 4
+        case .twinChasm:          return 3
+        case .pinwheelHub:        return 4
+        case .zigzagStaircase:    return 5
+        case .archipelago:        return 3
+        case .pierDocks:          return 4
         }
     }
 
@@ -168,6 +192,66 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
             // Boss Terminal: Full 16x16 lot with subtle corner chamfers
             let isOuterCorner = (row == 0 || row == rows - 1) && (col == 0 || col == cols - 1)
             return !isOuterCorner
+
+        case .spiralCanyon:
+            // Coiled nautilus silhouette with staggered inner canyon walls and central pocket
+            let r = row * 16 / max(1, rows)
+            let c = col * 16 / max(1, cols)
+            let isCanyon =
+                (r == 3 && c >= 3) ||
+                (c == 3 && r >= 3 && r <= 12) ||
+                (r == 12 && c >= 3 && c <= 12) ||
+                (c == 12 && r >= 6 && r <= 12) ||
+                (r == 6 && c >= 6 && c <= 12)
+            return !isCanyon
+
+        case .twinChasm:
+            // Two wide left/right wings separated by a 4-column vertical chasm, joined by two horizontal causeways
+            let r = row * 16 / max(1, rows)
+            let c = col * 16 / max(1, cols)
+            if c >= 6 && c <= 9 {
+                return (r == 4 || r == 5) || (r == 10 || r == 11)
+            }
+            return true
+
+        case .pinwheelHub:
+            // Four asymmetric rotating blades around a 6x6 central hub with L-shaped corner cutouts
+            let r = row * 16 / max(1, rows)
+            let c = col * 16 / max(1, cols)
+            let inHub = r >= 5 && r <= 10 && c >= 5 && c <= 10
+            let inTopBlade = r <= 4 && c >= 5 && c <= 12
+            let inRightBlade = c >= 11 && r >= 5 && r <= 12
+            let inBottomBlade = r >= 11 && c >= 3 && c <= 10
+            let inLeftBlade = c <= 4 && r >= 3 && r <= 10
+            return inHub || inTopBlade || inRightBlade || inBottomBlade || inLeftBlade
+
+        case .zigzagStaircase:
+            // Diagonal stepped terrace sweeping from top-left to bottom-right with overhanging ledges
+            let r = row * 16 / max(1, rows)
+            let c = col * 16 / max(1, cols)
+            switch r {
+            case 0...3:  return c >= 0 && c <= 9
+            case 4...7:  return c >= 2 && c <= 11
+            case 8...11: return c >= 4 && c <= 13
+            default:     return c >= 6 && c <= 15
+            }
+
+        case .archipelago:
+            // Four compact 7x7 corner islands separated by a central cross-channel with narrow stepping-stone bridges
+            let r = row * 16 / max(1, rows)
+            let c = col * 16 / max(1, cols)
+            let inCrossChannel = (r == 7 || r == 8) || (c == 7 || c == 8)
+            if !inCrossChannel { return true }
+            let onVerticalBridge = (r == 7 || r == 8) && (c == 3 || c == 12)
+            let onHorizontalBridge = (c == 7 || c == 8) && (r == 3 || r == 12)
+            return onVerticalBridge || onHorizontalBridge
+
+        case .pierDocks:
+            // Shared waterfront promenade at top with three long parallel piers separated by open water channels
+            let r = row * 16 / max(1, rows)
+            let c = col * 16 / max(1, cols)
+            if r <= 2 { return true }
+            return (c >= 0 && c <= 3) || (c >= 6 && c <= 9) || (c >= 12 && c <= 15)
         }
     }
 
@@ -258,6 +342,53 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
         case .grandTerminal:
             // Full 12-column boss terminal
             return Array(0...11)
+
+        case .spiralCanyon:
+            switch bandIndex {
+            case 0: return Array(0...11)
+            case 1: return [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]
+            case 2: return [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]
+            default: return Array(0...11)
+            }
+
+        case .twinChasm:
+            switch bandIndex {
+            case 0: return [0, 1, 2, 3, 8, 9, 10, 11]
+            case 1: return Array(0...11)
+            case 2: return [0, 1, 2, 3, 8, 9, 10, 11]
+            default: return Array(0...11)
+            }
+
+        case .pinwheelHub:
+            switch bandIndex {
+            case 0: return Array(4...10)
+            case 1: return Array(0...11)
+            case 2: return Array(0...11)
+            default: return Array(1...7)
+            }
+
+        case .zigzagStaircase:
+            switch bandIndex {
+            case 0: return Array(0...7)
+            case 1: return Array(1...9)
+            case 2: return Array(2...10)
+            default: return Array(4...11)
+            }
+
+        case .archipelago:
+            let islands = [0, 1, 2, 3, 4, 7, 8, 9, 10, 11]
+            switch bandIndex {
+            case 0: return islands
+            case 1: return [0, 1, 2, 3, 4, 7, 8, 9, 10, 11]
+            case 2: return islands
+            default: return islands
+            }
+
+        case .pierDocks:
+            switch bandIndex {
+            case 0: return Array(0...11)
+            default: return [0, 1, 2, 4, 5, 6, 7, 9, 10, 11]
+            }
         }
     }
 
@@ -331,6 +462,44 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
                 HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 11, direction: .right),
                 HorizontalRoadSpec(row: 7, minCol: 0, maxCol: 11, direction: .left),
                 HorizontalRoadSpec(row: 11, minCol: 0, maxCol: 11, direction: .right)
+            ]
+
+        case .spiralCanyon:
+            return [
+                HorizontalRoadSpec(row: 3, minCol: 3, maxCol: 11, direction: .left),
+                HorizontalRoadSpec(row: 7, minCol: 4, maxCol: 9, direction: .right),
+                HorizontalRoadSpec(row: 11, minCol: 3, maxCol: 10, direction: .right)
+            ]
+
+        case .twinChasm:
+            return [
+                HorizontalRoadSpec(row: 4, minCol: 0, maxCol: 11, direction: .right),
+                HorizontalRoadSpec(row: 10, minCol: 0, maxCol: 11, direction: .left)
+            ]
+
+        case .pinwheelHub:
+            return [
+                HorizontalRoadSpec(row: 3, minCol: 4, maxCol: 10, direction: .right),
+                HorizontalRoadSpec(row: 7, minCol: 1, maxCol: 10, direction: .left),
+                HorizontalRoadSpec(row: 11, minCol: 1, maxCol: 7, direction: .left)
+            ]
+
+        case .zigzagStaircase:
+            return [
+                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 7, direction: .right),
+                HorizontalRoadSpec(row: 7, minCol: 2, maxCol: 9, direction: .right),
+                HorizontalRoadSpec(row: 11, minCol: 4, maxCol: 11, direction: .right)
+            ]
+
+        case .archipelago:
+            return [
+                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 11, direction: .right),
+                HorizontalRoadSpec(row: 11, minCol: 0, maxCol: 11, direction: .left)
+            ]
+
+        case .pierDocks:
+            return [
+                HorizontalRoadSpec(row: 2, minCol: 0, maxCol: 11, direction: .right)
             ]
         }
     }

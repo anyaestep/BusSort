@@ -33,6 +33,7 @@ public struct GameSnapshot: Equatable, Sendable {
     public let departureChainCount: Int
     public let tunnels: [GarageTunnel]
     public let barriers: [ColorBarrier]
+    public let runways: [MovingRunway]
     public let turboBayIndex: Int?
     public let turboBayColor: PassengerColor?
 
@@ -45,6 +46,7 @@ public struct GameSnapshot: Equatable, Sendable {
         departureChainCount: Int = 0,
         tunnels: [GarageTunnel] = [],
         barriers: [ColorBarrier] = [],
+        runways: [MovingRunway] = [],
         turboBayIndex: Int? = nil,
         turboBayColor: PassengerColor? = nil
     ) {
@@ -56,6 +58,7 @@ public struct GameSnapshot: Equatable, Sendable {
         self.departureChainCount = departureChainCount
         self.tunnels = tunnels
         self.barriers = barriers
+        self.runways = runways
         self.turboBayIndex = turboBayIndex
         self.turboBayColor = turboBayColor
     }

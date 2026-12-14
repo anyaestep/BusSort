@@ -537,6 +537,261 @@ extension LevelGenerator {
         return barriers
     }
 
+    // MARK: - Step 2d: Moving Runways (Levels 20+)
+
+    /// Places 1 Moving Runway on Levels 20–39 and up to 2 Moving Runways on Levels 40+.
+    /// Each runway is a contiguous 1-cell-wide strip (length 5–9) of active lot cells containing
+    /// at least one surface bus oriented along the strip's axis, with zero obstacles, tunnels,
+    /// tunnel spawn cells, or barriers, verified to keep the lot 100% peelable along `solutionOrder`.
+    static func placeMovingRunways(
+        config: LevelConfig,
+        buses: [Bus],
+        obstacleSet: Set<GridCoord>,
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier],
+        solutionOrder: [UUID],
+        rng: inout SeededRandomGenerator
+    ) -> [MovingRunway] {
+        guard config.levelNumber >= 20 else { return [] }
+        let targetRunways = config.levelNumber >= 40 ? 2 : 1
+        let rows = config.gridRows
+        let cols = config.gridCols
+        let archetype = config.layoutArchetype
+
+        var forbidden = obstacleSet
+        forbidden.formUnion(tunnels.map(\.coord))
+        forbidden.formUnion(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
+        forbidden.formUnion(barriers.map(\.coord))
+
+        let surfaceBuses = buses.filter { $0.state == .inLot && $0.layer == 0 }
+        var surfaceOccupied = Set<GridCoord>()
+        for bus in surfaceBuses {
+            surfaceOccupied.formUnion(bus.cells)
+        }
+
+        struct RunwayCandidate {
+            let cells: [GridCoord]
+            let isHorizontal: Bool
+            let ridingCount: Int
+        }
+
+        var candidates: [RunwayCandidate] = []
+
+        func scanLine(_ coords: [GridCoord], isHorizontal: Bool) {
+            var runStart = 0
+            while runStart < coords.count {
+                while runStart < coords.count {
+                    let c = coords[runStart]
+                    if archetype.isCellActive(row: c.row, col: c.col, rows: rows, cols: cols) && !forbidden.contains(c) {
+                        break
+                    }
+                    runStart += 1
+                }
+                var runEnd = runStart
+                while runEnd < coords.count {
+                    let c = coords[runEnd]
+                    if !archetype.isCellActive(row: c.row, col: c.col, rows: rows, cols: cols) || forbidden.contains(c) {
+                        break
+                    }
+                    runEnd += 1
+                }
+
+                let runLen = runEnd - runStart
+                if runLen >= 5 {
+                    let maxLen = min(9, runLen)
+                    for len in 5...maxLen {
+                        for start in runStart...(runEnd - len) {
+                            let strip = Array(coords[start..<(start + len)])
+                            let stripSet = Set(strip)
+                            // Must have at least 1 empty cell on the strip so a riding bus can actually slide
+                            guard strip.contains(where: { !surfaceOccupied.contains($0) }) else { continue }
+                            var alignedRidingCount = 0
+                            var hasLinkedRiding = false
+                            for bus in surfaceBuses {
+                                guard bus.cells.allSatisfy({ stripSet.contains($0) }) else { continue }
+                                if bus.linkedGroupID != nil {
+                                    hasLinkedRiding = true
+                                    break
+                                }
+                                if bus.direction.isHorizontal == isHorizontal {
+                                    alignedRidingCount += 1
+                                }
+                            }
+                            if !hasLinkedRiding && alignedRidingCount >= 1 {
+                                candidates.append(RunwayCandidate(
+                                    cells: strip,
+                                    isHorizontal: isHorizontal,
+                                    ridingCount: alignedRidingCount
+                                ))
+                            }
+                        }
+                    }
+                }
+                runStart = runEnd
+            }
+        }
+
+        for r in 0..<rows {
+            scanLine((0..<cols).map { GridCoord(row: r, col: $0) }, isHorizontal: true)
+        }
+        for c in 0..<cols {
+            scanLine((0..<rows).map { GridCoord(row: $0, col: c) }, isHorizontal: false)
+        }
+
+        guard !candidates.isEmpty else { return [] }
+        candidates.shuffle(using: &rng)
+
+        let sortedObstacles = obstacleSet.sorted { ($0.row, $0.col) < ($1.row, $1.col) }
+        var chosenRunways: [MovingRunway] = []
+        var usedRunwayCells = Set<GridCoord>()
+
+        for cand in candidates where chosenRunways.count < targetRunways {
+            guard cand.cells.allSatisfy({ !usedRunwayCells.contains($0) }) else { continue }
+            let dirs: [GridDirection] = (cand.isHorizontal ? [GridDirection.right, .left] : [.down, .up]).shuffled(using: &rng)
+            for dir in dirs {
+                let trial = MovingRunway(cells: cand.cells, direction: dir)
+                if isLotPeelableWithRunways(
+                    config: config,
+                    buses: buses,
+                    obstacles: sortedObstacles,
+                    tunnels: tunnels,
+                    barriers: barriers,
+                    runways: chosenRunways + [trial],
+                    solutionOrder: solutionOrder
+                ) {
+                    chosenRunways.append(trial)
+                    usedRunwayCells.formUnion(cand.cells)
+                    break
+                }
+            }
+        }
+
+        return chosenRunways
+    }
+
+    /// Lightweight lot-only peel check verifying that `solutionOrder` remains 100% clearable
+    /// with `advanceMovingRunways` running after every dispatch.
+    private static func isLotPeelableWithRunways(
+        config: LevelConfig,
+        buses initialBuses: [Bus],
+        obstacles: [GridCoord],
+        tunnels initialTunnels: [GarageTunnel],
+        barriers initialBarriers: [ColorBarrier],
+        runways initialRunways: [MovingRunway],
+        solutionOrder: [UUID]
+    ) -> Bool {
+        var buses = initialBuses
+        var tunnels = initialTunnels
+        var barriers = initialBarriers
+        var runways = initialRunways
+        let staticObstacles = Set(obstacles).union(tunnels.map(\.coord))
+
+        var busIndexByID: [UUID: Int] = [:]
+        busIndexByID.reserveCapacity(buses.count + tunnels.count * 2)
+        for (idx, bus) in buses.enumerated() {
+            busIndexByID[bus.id] = idx
+        }
+
+        var grid = FlatLotGrid(rows: config.gridRows, cols: config.gridCols)
+        for obs in staticObstacles { grid.markSolid(obs) }
+        for barrier in barriers where !barrier.isOpen { grid.markSolid(barrier.coord) }
+        for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+            grid.markBus(index: idx, busCells: bus.cells)
+        }
+
+        func syncPromotionsAndSpawns() {
+            let surfaced = LotGameplayRules.promoteUncoveredUndergroundBuses(buses: &buses)
+            for id in surfaced {
+                if let idx = busIndexByID[id] {
+                    grid.markBus(index: idx, busCells: buses[idx].cells)
+                }
+            }
+            let beforeCount = buses.count
+            _ = LotGameplayRules.spawnReadyTunnelBuses(
+                buses: &buses,
+                tunnels: &tunnels,
+                surfaceOnlyOverlapCheck: false
+            )
+            if buses.count > beforeCount {
+                for newIdx in beforeCount..<buses.count {
+                    busIndexByID[buses[newIdx].id] = newIdx
+                    grid.markBus(index: newIdx, busCells: buses[newIdx].cells)
+                }
+            }
+        }
+
+        syncPromotionsAndSpawns()
+
+        var dispatchedViaLink = Set<UUID>()
+        for busID in solutionOrder {
+            if dispatchedViaLink.contains(busID) { continue }
+            guard let busIdx = busIndexByID[busID],
+                  buses[busIdx].state == .inLot,
+                  buses[busIdx].layer == 0,
+                  !buses[busIdx].isLocked,
+                  grid.isPathClear(for: buses[busIdx], ignoringIndexA: busIdx) else {
+                return false
+            }
+
+            var dispatchIndices = [busIdx]
+            if let groupID = buses[busIdx].linkedGroupID,
+               let partnerIdx = buses.indices.first(where: { $0 != busIdx && buses[$0].linkedGroupID == groupID && buses[$0].state == .inLot }) {
+                guard buses[partnerIdx].layer == 0,
+                      !buses[partnerIdx].isLocked,
+                      grid.isPathClear(for: buses[partnerIdx], ignoringIndexA: partnerIdx) else {
+                    return false
+                }
+                dispatchIndices.append(partnerIdx)
+                dispatchedViaLink.insert(buses[partnerIdx].id)
+            }
+
+            for dIdx in dispatchIndices {
+                grid.clearBus(busCells: buses[dIdx].cells)
+                let col = buses[dIdx].color
+                let sec = buses[dIdx].secondaryColor
+                buses[dIdx].state = .departed
+                for bIdx in barriers.indices where !barriers[bIdx].isOpen {
+                    if barriers[bIdx].color == col || barriers[bIdx].color == sec {
+                        barriers[bIdx].isOpen = true
+                        if !staticObstacles.contains(barriers[bIdx].coord) {
+                            grid.clear(barriers[bIdx].coord)
+                        }
+                    }
+                }
+            }
+
+            syncPromotionsAndSpawns()
+
+            var prevCells: [(Int, [GridCoord])] = []
+            for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+                prevCells.append((idx, bus.cells))
+            }
+            let shifted = LotGameplayRules.advanceMovingRunways(
+                runways: &runways,
+                buses: &buses,
+                obstacles: obstacles,
+                tunnels: tunnels,
+                barriers: barriers
+            )
+            if !shifted.isEmpty {
+                for (idx, oldCells) in prevCells where shifted.contains(buses[idx].id) {
+                    grid.clearBus(busCells: oldCells)
+                }
+                for id in shifted {
+                    if let idx = busIndexByID[id] {
+                        grid.markBus(index: idx, busCells: buses[idx].cells)
+                    }
+                }
+            }
+
+            for idx in buses.indices where buses[idx].state == .inLot && buses[idx].lockRemaining > 0 {
+                buses[idx].lockRemaining -= 1
+            }
+        }
+
+        return true
+    }
+
     // MARK: - Step 3: Intentional Color Assignment (1:1 Capacity-to-Length Fidelity)
 
     static func assignColorsAndModifiers(

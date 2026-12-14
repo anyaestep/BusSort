@@ -214,6 +214,7 @@ extension LevelGenerator {
         let staticObstacles = Set(level.obstacles).union(level.tunnels.map(\.coord))
         var tunnels = level.tunnels
         var barriers = level.barriers
+        var runways = level.runways
         var bays: [UUID?] = Array(repeating: nil, count: config.holdingBayCount)
         var bayBusIndices: [Int?] = Array(repeating: nil, count: config.holdingBayCount)
         var circle = level.circlePassengers
@@ -398,6 +399,30 @@ extension LevelGenerator {
 
             promoteAndSyncGrid()
             spawnTunnelsAndSyncGrid()
+
+            if !runways.isEmpty {
+                var prevCells: [(Int, [GridCoord])] = []
+                for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+                    prevCells.append((idx, bus.cells))
+                }
+                let shifted = LotGameplayRules.advanceMovingRunways(
+                    runways: &runways,
+                    buses: &buses,
+                    obstacles: level.obstacles,
+                    tunnels: tunnels,
+                    barriers: barriers
+                )
+                if !shifted.isEmpty {
+                    for (idx, oldCells) in prevCells where shifted.contains(buses[idx].id) {
+                        grid.clearBus(busCells: oldCells)
+                    }
+                    for id in shifted {
+                        if let idx = busIndexByID[id] {
+                            grid.markBus(index: idx, busCells: buses[idx].cells)
+                        }
+                    }
+                }
+            }
 
             for idx in buses.indices where buses[idx].state == .inLot {
                 if buses[idx].lockRemaining > 0 {
