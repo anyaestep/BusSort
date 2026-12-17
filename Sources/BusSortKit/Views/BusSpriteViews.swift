@@ -22,6 +22,9 @@ public struct UniformBusSpriteView: View {
     public let moveDeadline: Int?
     public let isWildcard: Bool
     public let hasAdoptedWildcardColor: Bool
+    public let isRearCabinLocked: Bool
+    public let chameleonAlternateColor: PassengerColor?
+    public let requiredUnlockColor: PassengerColor?
     public let uprightCounterRotation: Angle
     public let style: BusVisualStyle
 
@@ -41,6 +44,9 @@ public struct UniformBusSpriteView: View {
         moveDeadline: Int? = nil,
         isWildcard: Bool = false,
         hasAdoptedWildcardColor: Bool = false,
+        isRearCabinLocked: Bool = false,
+        chameleonAlternateColor: PassengerColor? = nil,
+        requiredUnlockColor: PassengerColor? = nil,
         uprightCounterRotation: Angle = .zero,
         style: BusVisualStyle = .clayExtruded
     ) {
@@ -59,6 +65,9 @@ public struct UniformBusSpriteView: View {
         self.moveDeadline = moveDeadline
         self.isWildcard = isWildcard
         self.hasAdoptedWildcardColor = hasAdoptedWildcardColor
+        self.isRearCabinLocked = isRearCabinLocked
+        self.chameleonAlternateColor = chameleonAlternateColor
+        self.requiredUnlockColor = requiredUnlockColor
         self.uprightCounterRotation = uprightCounterRotation
         self.style = style
     }
@@ -212,21 +221,26 @@ public struct UniformBusSpriteView: View {
                         Rectangle()
                             .fill(Color.white.opacity(0.88))
                             .frame(height: 1.8)
-                        switch style {
-                        case .clayExtruded:
-                            LinearGradient(
-                                colors: [sec.highlightColor, sec.primaryColor, sec.primaryColor],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        case .mattePillow:
-                            LinearGradient(
-                                colors: [sec.highlightColor.opacity(0.95), sec.primaryColor, sec.primaryColor, sec.accentColor],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        case .classicSatin:
-                            sec.primaryColor
+                        ZStack {
+                            switch style {
+                            case .clayExtruded:
+                                LinearGradient(
+                                    colors: [sec.highlightColor, sec.primaryColor, sec.primaryColor],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            case .mattePillow:
+                                LinearGradient(
+                                    colors: [sec.highlightColor.opacity(0.95), sec.primaryColor, sec.primaryColor, sec.accentColor],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            case .classicSatin:
+                                sec.primaryColor
+                            }
+                            if isRearCabinLocked {
+                                Color.black.opacity(0.16)
+                            }
                         }
                     }
                     .clipShape(chassisShape)
@@ -274,9 +288,20 @@ public struct UniformBusSpriteView: View {
     private var borderRimOverlay: some View {
         if lockRemaining > 0 {
             chassisShape.strokeBorder(Color.white.opacity(0.92), lineWidth: 1.45)
+        } else if let req = requiredUnlockColor, !isMystery {
+            chassisShape.strokeBorder(req.primaryColor, lineWidth: 1.55)
         } else if let deadline = moveDeadline {
             chassisShape.strokeBorder(
                 deadline <= 4 ? Color(red: 0.92, green: 0.24, blue: 0.26) : Theme.gold,
+                lineWidth: 1.45
+            )
+        } else if let alt = chameleonAlternateColor, !isMystery {
+            chassisShape.strokeBorder(
+                LinearGradient(
+                    colors: [color.accentColor, alt.primaryColor],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
                 lineWidth: 1.45
             )
         } else if isUnassignedWildcard && !isMystery {
@@ -478,10 +503,20 @@ public struct UniformBusSpriteView: View {
                 Rectangle()
                     .fill(Color.white.opacity(0.78))
                     .frame(height: 1.0)
-                SeatDotGrid(
-                    groupCapacity: max(1, sCap / LevelConfig.groupBatchSize),
-                    filledGroups: sBoarded / LevelConfig.groupBatchSize
-                )
+                ZStack {
+                    SeatDotGrid(
+                        groupCapacity: max(1, sCap / LevelConfig.groupBatchSize),
+                        filledGroups: sBoarded / LevelConfig.groupBatchSize
+                    )
+                    .opacity(isRearCabinLocked ? 0.35 : 1.0)
+
+                    if isRearCabinLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: max(6.5, min(9.5, roofW * 0.44)), weight: .black))
+                            .foregroundStyle(.white)
+                            .shadow(color: Color.black.opacity(0.45), radius: 1.0, y: 0.5)
+                    }
+                }
             }
             .padding(max(1.5, roofW * 0.09))
         } else {
@@ -519,15 +554,26 @@ public struct UniformBusSpriteView: View {
                 .offset(y: roofH * 0.24)
         }
 
-        // Subtle color-symbol watermark near rear of roof for extra glanceability
-        if !isMystery && !isUnassignedWildcard && lockRemaining == 0 && moveDeadline == nil && roofH >= 24 {
+        // Subtle color-symbol watermark near rear of roof (or rear-cabin lock seal on Sequential Split Coaches)
+        if !isMystery && secondaryColor != nil && isRearCabinLocked && roofH >= 22 {
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(0.36))
+                    .frame(width: min(12.5, roofW * 0.62), height: min(12.5, roofW * 0.62))
+                Image(systemName: "lock.fill")
+                    .font(.system(size: max(5.5, min(7.5, roofW * 0.38)), weight: .black))
+                    .foregroundStyle(.white.opacity(0.95))
+            }
+            .rotationEffect(uprightCounterRotation)
+            .offset(y: roofH * 0.28)
+        } else if !isMystery && !isUnassignedWildcard && lockRemaining == 0 && requiredUnlockColor == nil && chameleonAlternateColor == nil && moveDeadline == nil && roofH >= 24 {
             Image(systemName: color.symbolName)
                 .font(.system(size: min(8.0, roofW * 0.44), weight: .bold))
                 .foregroundStyle(.white.opacity(0.24))
                 .offset(y: roofH * 0.30)
         }
 
-        // Clean, number-free roof medallion (Direction Arrow, Mystery `?`, VIP Wildcard `★`, Ice-Lock `🔒 N`, or Rush-Hour `⏱ N`)
+        // Clean roof medallion (Direction Arrow, Mystery `?`, VIP Wildcard `★`, Ice-Lock `🔒 N`, Color-Lock, Chameleon Flip, or Rush-Hour `⏱ N`)
         let badgeSize = min(roofW * 0.88, min(roofH * 0.78, 17.5))
         if lockRemaining > 0 {
             VStack(spacing: 1) {
@@ -545,6 +591,23 @@ public struct UniformBusSpriteView: View {
                 .padding(.horizontal, 3.5)
                 .padding(.vertical, 1.5)
                 .background(Capsule().fill(Color.white.opacity(0.92)))
+                .rotationEffect(uprightCounterRotation)
+            }
+        } else if !isMystery, let reqColor = requiredUnlockColor {
+            VStack(spacing: 1.5) {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: max(6.5, badgeSize * 0.38), weight: .black))
+                    .foregroundStyle(.white.opacity(0.92))
+                ZStack {
+                    Circle()
+                        .fill(reqColor.primaryColor)
+                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.4))
+                        .frame(width: max(11.5, badgeSize * 0.90), height: max(11.5, badgeSize * 0.90))
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: max(6.0, badgeSize * 0.46), weight: .black))
+                        .foregroundStyle(.white)
+                }
+                .shadow(color: Color.black.opacity(0.32), radius: 1.2, y: 0.6)
                 .rotationEffect(uprightCounterRotation)
             }
         } else if let deadline = moveDeadline {
@@ -596,6 +659,29 @@ public struct UniformBusSpriteView: View {
                     .foregroundStyle(Color(red: 0.62, green: 0.38, blue: 0.02), Color.white.opacity(0.96))
                     .shadow(color: Theme.gold.opacity(0.45), radius: 1.5, y: 0.5)
                     .rotationEffect(uprightCounterRotation)
+            }
+        } else if let altColor = chameleonAlternateColor {
+            VStack(spacing: 1.5) {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: max(6.0, badgeSize * 0.36), weight: .black))
+                    .foregroundStyle(.white.opacity(0.95))
+                HStack(spacing: 2.0) {
+                    Circle()
+                        .fill(altColor.primaryColor)
+                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 0.9))
+                        .frame(width: max(6.0, badgeSize * 0.42), height: max(6.0, badgeSize * 0.42))
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: max(5.5, badgeSize * 0.38), weight: .black))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 3.0)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule()
+                        .fill(Color.black.opacity(0.42))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 0.7))
+                )
+                .rotationEffect(uprightCounterRotation)
             }
         } else {
             ZStack {

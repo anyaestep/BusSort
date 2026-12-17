@@ -19,7 +19,8 @@ struct BusSortTests {
                 #expect([3, 9, 18, 27].contains(bus.capacity))
                 #expect(bus.cells.count == Bus.gridLength(forCapacity: bus.capacity))
                 #expect(bus.primaryCapacity % LevelConfig.groupBatchSize == 0)
-                expectedTriadsByColor[bus.color, default: 0] += bus.primaryCapacity / LevelConfig.groupBatchSize
+                let primaryParityColor = bus.chameleonParityColor ?? bus.color
+                expectedTriadsByColor[primaryParityColor, default: 0] += bus.primaryCapacity / LevelConfig.groupBatchSize
                 if let sec = bus.secondaryColor {
                     #expect(sec != bus.color)
                     #expect(bus.secondaryCapacity % LevelConfig.groupBatchSize == 0)
@@ -309,7 +310,9 @@ struct BusSortTests {
         vm.requestHint()
         #expect(vm.hintedBusID == urgentTimerBus.id)
 
-        // Test Split Coach secondaryColor matching when no urgent countdown bus exists
+        // Test Sequential Front-First Split Coach hinting:
+        // Only the front cabin color (.crimson) matches until primary cabin fills, so .crimson hints splitBus
+        // while a .cyan-only circle does NOT prematurely hint splitBus!
         let unrelatedBus = Bus(
             color: .emerald,
             capacity: 3,
@@ -326,13 +329,25 @@ struct BusSortTests {
         let level2 = GeneratedLevel(
             config: LevelConfig.forLevel(31),
             buses: [unrelatedBus, splitBus],
-            circlePassengers: [Passenger(color: .cyan, queueIndex: -1, circleSlot: 0)],
+            circlePassengers: [Passenger(color: .crimson, queueIndex: -1, circleSlot: 0)],
             queues: [[], []],
             solutionOrder: [unrelatedBus.id, splitBus.id]
         )
         vm.applyGeneratedLevel(level2)
         vm.requestHint()
         #expect(vm.hintedBusID == splitBus.id)
+
+        // When only .cyan is in the circle, splitBus's rear cabin is still locked -> falls back to solutionOrder[0] (unrelatedBus)
+        let level3 = GeneratedLevel(
+            config: LevelConfig.forLevel(31),
+            buses: [unrelatedBus, splitBus],
+            circlePassengers: [Passenger(color: .cyan, queueIndex: -1, circleSlot: 0)],
+            queues: [[], []],
+            solutionOrder: [unrelatedBus.id, splitBus.id]
+        )
+        vm.applyGeneratedLevel(level3)
+        vm.requestHint()
+        #expect(vm.hintedBusID == unrelatedBus.id)
     }
 
     @Test("Zen Mode clears countdown moveDeadlines on L41+ and grants +1 regular holding bay")
@@ -1921,5 +1936,549 @@ struct BusSortTests {
                 #expect(count == 1, "Level \(levelNumber): rare color \(color.displayName) appeared \(count) times instead of strictly 1")
             }
         }
+    }
+
+    // MARK: - Endgame Difficulty Overhaul Unit Tests & Harness² Playtest Probe Suite
+
+    @Test("Sequential Split Coach locks rear cabin until front cabin fills 100%, then unlocks and departs")
+    @MainActor
+    func testSequentialSplitCoachFrontFirstLockAndUnlock() {
+        let splitBus = Bus(
+            color: .crimson,
+            capacity: 18,
+            direction: .up,
+            cells: [
+                GridCoord(row: 2, col: 4),
+                GridCoord(row: 3, col: 4),
+                GridCoord(row: 4, col: 4),
+                GridCoord(row: 5, col: 4)
+            ],
+            secondaryColor: .cyan
+        )
+        #expect(splitBus.primaryCapacity == 9)
+        #expect(splitBus.secondaryCapacity == 9)
+        #expect(splitBus.isRearCabinLocked == true)
+        #expect(splitBus.acceptsColor(.crimson) == true)
+        #expect(splitBus.acceptsColor(.cyan) == false)
+        #expect(splitBus.activeAcceptedColors == [.crimson])
+
+        // 1. Circle starts with only .cyan passengers (rear color) and 2/3 of .crimson (6 of 9 seats) ->
+        //    front cabin stays partially filled (6/9), so ZERO .cyan passengers may board!
+        let config = LevelConfig(
+            levelNumber: 35,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [18],
+            colorCount: 2,
+            targetFillDensity: 0.2
+        )
+        let partialLevel = GeneratedLevel(
+            config: config,
+            buses: [splitBus],
+            circlePassengers: [
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 1),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 2),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 3),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 4)
+            ],
+            queues: [[], []],
+            solutionOrder: [splitBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 35, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(partialLevel)
+        #expect(vm.tapBus(splitBus.id) == true)
+
+        let dockedPartial = vm.bus(for: splitBus.id)
+        #expect(dockedPartial?.boardedCount == 6)
+        #expect(dockedPartial?.secondaryBoardedCount == 0)
+        #expect(dockedPartial?.isRearCabinLocked == true)
+        #expect(dockedPartial?.activeAcceptedColors == [.crimson])
+
+        // 2. Once all 3 .crimson triads (9 seats) are available, front fills first, rear unlocks, and all 3 .cyan triads board -> win!
+        let fullLevel = GeneratedLevel(
+            config: config,
+            buses: [splitBus],
+            circlePassengers: [
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 1),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 2),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 3),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 4),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 5)
+            ],
+            queues: [[], []],
+            solutionOrder: [splitBus.id]
+        )
+        vm.applyGeneratedLevel(fullLevel)
+        #expect(vm.tapBus(splitBus.id) == true)
+        #expect(vm.status == .won)
+        #expect(vm.bus(for: splitBus.id)?.state == .departed)
+        #expect(vm.bus(for: splitBus.id)?.boardedCount == 9)
+        #expect(vm.bus(for: splitBus.id)?.secondaryBoardedCount == 9)
+    }
+
+    @Test("Shrinking Boarding Arc & Rotating Endgame Mutators scale smoothly across Levels 1-250")
+    func testShrinkingBoardingArcAndRotatingEndgameMutators() {
+        #expect(LevelConfig.forLevel(10).boardingGateWindow == 28)
+        #expect(LevelConfig.forLevel(10).hasRestrictedBoardingArc == false)
+        #expect(LevelConfig.forLevel(10).levelMutator == nil)
+        #expect(LevelConfig.forLevel(49).levelMutator == nil)
+
+        #expect(LevelConfig.forLevel(50).boardingGateWindow == 6) // Boss (50 % 5 == 0)
+        #expect(LevelConfig.forLevel(51).boardingGateWindow == 16)
+        #expect(LevelConfig.forLevel(51).hasRestrictedBoardingArc == true)
+        #expect(LevelConfig.forLevel(101).boardingGateWindow == 12)
+        #expect(LevelConfig.forLevel(161).boardingGateWindow == 9)
+        #expect(LevelConfig.forLevel(230).boardingGateWindow == 6) // Boss (230 % 5 == 0)
+        #expect(LevelConfig.forLevel(231).boardingGateWindow == 9)
+        #expect(LevelConfig.forLevel(231).hasRestrictedBoardingArc == true)
+
+        // All 6 mutators appear across L50..L57 (with L51 & L56 acting as sawtooth breather levels)
+        #expect(LevelConfig.forLevel(51).levelMutator == nil)
+        #expect(LevelConfig.forLevel(56).levelMutator == nil)
+        let mutators50To57 = (50...57).compactMap { LevelConfig.forLevel($0).levelMutator }
+        #expect(mutators50To57.count == 6)
+        #expect(Set(mutators50To57) == Set(LevelMutator.allCases))
+
+        // Tight Docks mutator reduces total holding bays to 4 (1 VIP + 3 regular)
+        let tightDockLevel = (50...60).first { LevelConfig.forLevel($0).levelMutator == .tightDocks }
+        #expect(tightDockLevel != nil)
+        if let lvl = tightDockLevel {
+            #expect(LevelConfig.forLevel(lvl).holdingBayCount == 4)
+        }
+
+        // Across L225..L236, adjacent levels never share the same archetype, and consecutive non-breather levels rotate distinct mutators
+        var prevMutator: LevelMutator?
+        for lvl in 225...235 {
+            let a = LevelConfig.forLevel(lvl)
+            let b = LevelConfig.forLevel(lvl + 1)
+            #expect(a.layoutArchetype != b.layoutArchetype)
+            if lvl % 5 == 1 {
+                #expect(a.levelMutator == nil)
+            } else {
+                #expect(a.levelMutator != nil)
+                if let prev = prevMutator {
+                    #expect(a.levelMutator != prev)
+                }
+                prevMutator = a.levelMutator
+            }
+        }
+    }
+
+    @Test("Chameleon Flip Bus swaps color each turn, locks on dispatch, rebalances parity on alternate phase, and restores on Undo")
+    @MainActor
+    func testChameleonFlipBusFlipsLocksRebalancesAndUndoes() {
+        let triggerBus = Bus(
+            color: .emerald,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let chameleonBus = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 5), GridCoord(row: 3, col: 5)],
+            chameleonAlternateColor: .cyan,
+            chameleonParityColor: .crimson
+        )
+        let companionCyanBus = Bus(
+            color: .cyan,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 8), GridCoord(row: 3, col: 8)]
+        )
+
+        let config = LevelConfig(
+            levelNumber: 46,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [triggerBus, chameleonBus, companionCyanBus],
+            circlePassengers: [
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .cyan, queueIndex: -1, circleSlot: 1),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 2)
+            ],
+            queues: [[], []],
+            solutionOrder: [triggerBus.id, chameleonBus.id, companionCyanBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 46, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Move 1: Dispatch triggerBus -> chameleon flips from .crimson to .cyan!
+        #expect(vm.tapBus(triggerBus.id) == true)
+        #expect(vm.bus(for: chameleonBus.id)?.color == .cyan)
+        #expect(vm.bus(for: chameleonBus.id)?.chameleonAlternateColor == .crimson)
+
+        // Move 2: Dispatch chameleonBus on its ALTERNATE phase (.cyan instead of parityColor .crimson) ->
+        //         locks onto .cyan, rebalances companionCyanBus to .crimson so global parity stays 100% exact!
+        #expect(vm.tapBus(chameleonBus.id) == true)
+        #expect(vm.bus(for: chameleonBus.id)?.isChameleon == false)
+        #expect(vm.bus(for: chameleonBus.id)?.color == .cyan)
+        #expect(vm.bus(for: chameleonBus.id)?.state == .departed)
+        #expect(vm.bus(for: companionCyanBus.id)?.color == .crimson)
+
+        // Undo restores chameleonBus back to .inLot as an active Chameleon (.cyan / alt .crimson) and restores companionCyanBus to .cyan
+        vm.activateBooster(.undoTow)
+        #expect(vm.bus(for: chameleonBus.id)?.state == .inLot)
+        #expect(vm.bus(for: chameleonBus.id)?.isChameleon == true)
+        #expect(vm.bus(for: chameleonBus.id)?.color == .cyan)
+        #expect(vm.bus(for: companionCyanBus.id)?.color == .cyan)
+
+        // Re-dispatch chameleonBus (.cyan) then rebalanced companionCyanBus (.crimson) -> clean win!
+        #expect(vm.tapBus(chameleonBus.id) == true)
+        #expect(vm.tapBus(companionCyanBus.id) == true)
+        #expect(vm.status == .won)
+    }
+
+    @Test("Alternating Phase Gate blocks on RED, flips GREEN after any dispatch, explains on tap, and restores on Undo")
+    @MainActor
+    func testAlternatingPhaseGateBlocksFlipsAndUndoes() {
+        let gate = PhaseGate(coord: GridCoord(row: 1, col: 5), isOpen: false)
+        let gatedBus = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 5), GridCoord(row: 4, col: 5)]
+        )
+        let freeBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 2), GridCoord(row: 4, col: 2)]
+        )
+        let config = LevelConfig(
+            levelNumber: 34,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 2,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [gatedBus, freeBus],
+            phaseGates: [gate],
+            circlePassengers: [
+                Passenger(color: .cobalt, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 1)
+            ],
+            queues: [[], []],
+            solutionOrder: [freeBus.id, gatedBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 34, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Tapping closed gate directly explains rule
+        vm.tapPhaseGate(gate.id)
+        #expect(vm.statusBannerMessage?.contains("RED") == true)
+
+        // Tapping gatedBus while gate is RED is blocked
+        #expect(vm.tapBus(gatedBus.id) == false)
+        #expect(vm.blockedPhaseGateID == gate.id)
+
+        // Dispatching freeBus flips the Phase Gate GREEN!
+        #expect(vm.tapBus(freeBus.id) == true)
+        #expect(vm.phaseGates.first?.isOpen == true)
+
+        // Undo returns the Phase Gate back to RED
+        vm.activateBooster(.undoTow)
+        #expect(vm.phaseGates.first?.isOpen == false)
+
+        // Re-dispatch freeBus -> gate flips GREEN -> gatedBus exits cleanly and wins!
+        #expect(vm.tapBus(freeBus.id) == true)
+        #expect(vm.tapBus(gatedBus.id) == true)
+        #expect(vm.status == .won)
+    }
+
+    @Test("Pressure-Plate Bridge stays open while plate is held, retracts when vacated, and restores on Undo")
+    @MainActor
+    func testPressurePlateBridgeHoldRetractAndUndo() {
+        let bridge = PressureBridge(
+            plateCoord: GridCoord(row: 4, col: 2),
+            bridgeCoord: GridCoord(row: 1, col: 6),
+            color: .cyan
+        )
+        let plateBus = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 2), GridCoord(row: 4, col: 2)]
+        )
+        let crossingBus = Bus(
+            color: .emerald,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 6), GridCoord(row: 4, col: 6)]
+        )
+        let config = LevelConfig(
+            levelNumber: 40,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 2,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [plateBus, crossingBus],
+            pressureBridges: [bridge],
+            circlePassengers: [
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .amber, queueIndex: -1, circleSlot: 1)
+            ],
+            queues: [[], []],
+            solutionOrder: [crossingBus.id, plateBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 40, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Initially plateBus holds the plate -> bridge is OPEN
+        #expect(vm.isPressureBridgeOpen(bridge) == true)
+
+        // Wrong order: removing plateBus first retracts the bridge and blocks crossingBus!
+        #expect(vm.tapBus(plateBus.id) == true)
+        #expect(vm.isPressureBridgeOpen(bridge) == false)
+        #expect(vm.tapBus(crossingBus.id) == false)
+        #expect(vm.blockedPressureBridgeID == bridge.id)
+
+        // Undo puts plateBus back on the plate -> bridge re-opens -> send crossingBus FIRST, then plateBus -> win!
+        vm.activateBooster(.undoTow)
+        #expect(vm.isPressureBridgeOpen(bridge) == true)
+        #expect(vm.tapBus(crossingBus.id) == true)
+        #expect(vm.tapBus(plateBus.id) == true)
+        #expect(vm.status == .won)
+    }
+
+    @Test("Color-Locked Bus blocks until key color departs, and legacy JSON without new fields decodes cleanly")
+    @MainActor
+    func testColorLockedBusUnlockAndLegacyJSONCompatibility() throws {
+        let keyBus = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)]
+        )
+        let lockedBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 5), GridCoord(row: 3, col: 5)],
+            requiredUnlockColor: .amber
+        )
+        let config = LevelConfig(
+            levelNumber: 38,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 2,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [keyBus, lockedBus],
+            circlePassengers: [
+                Passenger(color: .amber, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .cobalt, queueIndex: -1, circleSlot: 1)
+            ],
+            queues: [[], []],
+            solutionOrder: [keyBus.id, lockedBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 38, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Tapping lockedBus before an amber bus departs is rejected
+        #expect(vm.tapBus(lockedBus.id) == false)
+        #expect(vm.statusBannerMessage?.contains(PassengerColor.amber.displayName) == true)
+
+        // Dispatch keyBus -> boards amber and departs -> lockedBus unlocks -> tap lockedBus -> win!
+        #expect(vm.tapBus(keyBus.id) == true)
+        #expect(vm.bus(for: lockedBus.id)?.isColorLocked == false)
+        #expect(vm.tapBus(lockedBus.id) == true)
+        #expect(vm.status == .won)
+
+        // Verify backward-compatible JSON decoding when new keys are absent (legacy saves)
+        let encodedLevel = try JSONEncoder().encode(level)
+        var levelDict = try #require(JSONSerialization.jsonObject(with: encodedLevel) as? [String: Any])
+        levelDict.removeValue(forKey: "phaseGates")
+        levelDict.removeValue(forKey: "pressureBridges")
+        if var cfgDict = levelDict["config"] as? [String: Any] {
+            cfgDict.removeValue(forKey: "levelMutator")
+            levelDict["config"] = cfgDict
+        }
+        if var busArray = levelDict["buses"] as? [[String: Any]] {
+            for i in busArray.indices {
+                busArray[i].removeValue(forKey: "chameleonAlternateColor")
+                busArray[i].removeValue(forKey: "chameleonParityColor")
+                busArray[i].removeValue(forKey: "requiredUnlockColor")
+            }
+            levelDict["buses"] = busArray
+        }
+        let legacyData = try JSONSerialization.data(withJSONObject: levelDict)
+        let decoded = try JSONDecoder().decode(GeneratedLevel.self, from: legacyData)
+        #expect(decoded.phaseGates.isEmpty)
+        #expect(decoded.pressureBridges.isEmpty)
+        #expect(decoded.config.levelMutator == nil)
+        #expect(decoded.buses.allSatisfy { !$0.isChameleon && !$0.isColorLocked })
+    }
+
+    /// Harness² Difficulty & Playtest Probe Suite:
+    /// 1) Verifies 100% booster-free solvability (both fast verifier & live GameViewModel replay) across 20 endgame milestones (L50–L250).
+    /// 2) Runs a zero-lookahead naive greedy bot across Early (1...5), Mid (31...36), and Endgame (225...235) to quantify genuine
+    ///    strategic difficulty contrast, mechanic presence, mutator/archetype variety, and tight bay pressure.
+    @Test("Harness² Endgame Difficulty & Playtest Probe — 100% booster-free solvability, mechanic variety, and strategic tension across L50-L250")
+    @MainActor
+    func testHarness2EndgameDifficultyAndSolvabilityProbe() {
+        let endgameMilestones = [50, 60, 80, 100, 120, 150, 180, 200, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 250]
+
+        var totalSplitCoaches = 0
+        var totalChameleons = 0
+        var totalPhaseGates = 0
+        var totalPressureBridges = 0
+        var totalColorLocks = 0
+        var observedMutators = Set<LevelMutator>()
+        var observedArchetypes225To235 = Set<LevelLayoutArchetype>()
+        var observedMutators225To235 = Set<LevelMutator>()
+
+        // Probe 1: 100% booster-free solvability & live GameViewModel parity across all 20 endgame milestones
+        for lvl in endgameMilestones {
+            let generated = LevelGenerator.generate(levelNumber: lvl, customSeed: UInt64(230_000 + lvl))
+            #expect(
+                LevelGenerator.verifySolvableWithoutBoosters(generated) == true,
+                "Harness² Probe FAILED verifier on Level \(lvl) (mutator: \(String(describing: generated.config.levelMutator)), layout: \(generated.config.layoutArchetype.rawValue))"
+            )
+
+            let vm = GameViewModel(levelNumber: lvl, animationsEnabled: false, persistenceEnabled: false)
+            vm.applyGeneratedLevel(generated)
+
+            var dispatchedViaLink = Set<UUID>()
+            for busID in generated.solutionOrder {
+                if dispatchedViaLink.contains(busID) { continue }
+                if let bus = vm.bus(for: busID),
+                   let gid = bus.linkedGroupID,
+                   let partner = vm.buses.first(where: { $0.id != busID && $0.linkedGroupID == gid && $0.state == .inLot }) {
+                    dispatchedViaLink.insert(partner.id)
+                }
+                let ok = vm.tapBus(busID)
+                #expect(ok == true, "Harness² live replay rejected solutionOrder bus on Level \(lvl)")
+            }
+            #expect(vm.status == .won, "Harness² live replay did not win Level \(lvl) (status: \(vm.status))")
+            #expect(vm.remainingPassengersCount == 0)
+            #expect(vm.remainingBusesInLotCount == 0)
+
+            let allBuses = generated.buses + generated.tunnels.flatMap(\.queuedBuses)
+            totalSplitCoaches += allBuses.filter { $0.secondaryColor != nil }.count
+            totalChameleons += allBuses.filter(\.isChameleon).count
+            totalPhaseGates += generated.phaseGates.count
+            totalPressureBridges += generated.pressureBridges.count
+            totalColorLocks += allBuses.filter(\.isColorLocked).count
+            if let m = generated.config.levelMutator {
+                observedMutators.insert(m)
+                if (225...235).contains(lvl) {
+                    observedMutators225To235.insert(m)
+                }
+            }
+            if (225...235).contains(lvl) {
+                observedArchetypes225To235.insert(generated.config.layoutArchetype)
+            }
+        }
+
+        #expect(observedMutators == Set(LevelMutator.allCases), "All 6 rotating mutators should appear across endgame milestones")
+        #expect(observedMutators225To235.count == 6, "L225-235 should showcase all 6 distinct mutators")
+        #expect(observedArchetypes225To235.count >= 8, "L225-235 should showcase >= 8 distinct grid archetypes")
+        #expect(totalSplitCoaches > 0, "Endgame milestones should include Sequential Split Coaches")
+        #expect(totalChameleons > 0, "Endgame milestones should include Chameleon Flip Buses")
+        #expect(totalPhaseGates > 0, "Endgame milestones should include Alternating Phase Gates")
+        #expect(totalPressureBridges > 0, "Endgame milestones should include Pressure-Plate Bridges")
+        #expect(totalColorLocks > 0, "Endgame milestones should include Color-Locked Buses")
+
+        // Probe 2: Behavioral Contrast — Naive zero-lookahead greedy playtest across Early, Mid, and Endgame tiers
+        func runNaiveGreedyTier(levels: [Int]) -> (wins: Int, avgPeakBayFillRatio: Double, avgArcWindow: Double) {
+            var wins = 0
+            var peakRatioSum = 0.0
+            var arcSum = 0.0
+            for lvl in levels {
+                let generated = LevelGenerator.generate(levelNumber: lvl, customSeed: UInt64(500_000 + lvl))
+                arcSum += Double(generated.config.boardingGateWindow)
+                let vm = GameViewModel(levelNumber: lvl, animationsEnabled: false, persistenceEnabled: false)
+                vm.applyGeneratedLevel(generated)
+
+                let regularBayCap = max(1, vm.holdingBays.count - 1)
+                var maxOccupied = 0
+                var steps = 0
+                while vm.status == .playing && steps < 240 {
+                    steps += 1
+                    let reachable = Set(
+                        vm.levelConfig.hasRestrictedBoardingArc
+                            ? vm.circlePassengers
+                                .sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
+                                .prefix(vm.levelConfig.boardingGateWindow)
+                                .map(\.color)
+                            : vm.circlePassengers.map(\.color)
+                    )
+                    let candidates = vm.buses.filter { b in
+                        b.state == .inLot && b.layer == 0 && !b.isLocked && !b.isColorLocked && vm.checkExitPath(for: b).canExit
+                    }
+                    guard !candidates.isEmpty else { break }
+                    let chosen = candidates.first(where: { b in
+                        b.activeAcceptedColors.contains(where: { reachable.contains($0) })
+                    }) ?? candidates[0]
+                    if !vm.tapBus(chosen.id) {
+                        // Try any other unblocked candidate (e.g., if chosen was a Tandem Pair needing 2 bays)
+                        if let alt = candidates.first(where: { $0.id != chosen.id && vm.tapBus($0.id) }) {
+                            _ = alt
+                        } else {
+                            break
+                        }
+                    }
+                    let occupiedNow = vm.holdingBays.dropFirst().compactMap { $0 }.count
+                    if occupiedNow > maxOccupied { maxOccupied = occupiedNow }
+                }
+                if vm.status == .won { wins += 1 }
+                peakRatioSum += Double(maxOccupied) / Double(regularBayCap)
+            }
+            let n = Double(max(1, levels.count))
+            return (wins, peakRatioSum / n, arcSum / n)
+        }
+
+        let earlyStats = runNaiveGreedyTier(levels: Array(1...5))
+        let midStats = runNaiveGreedyTier(levels: Array(31...36))
+        let endgameStats = runNaiveGreedyTier(levels: Array(225...235))
+
+        print(
+            """
+            [Harness² Probe Summary]
+              Early   (L1-L5):    naiveWins=\(earlyStats.wins)/5,  peakBayRatio=\(String(format: "%.2f", earlyStats.avgPeakBayFillRatio)), avgArc=\(String(format: "%.1f", earlyStats.avgArcWindow))
+              Mid     (L31-L36):  naiveWins=\(midStats.wins)/6,  peakBayRatio=\(String(format: "%.2f", midStats.avgPeakBayFillRatio)), avgArc=\(String(format: "%.1f", midStats.avgArcWindow))
+              Endgame (L225-235): naiveWins=\(endgameStats.wins)/11, peakBayRatio=\(String(format: "%.2f", endgameStats.avgPeakBayFillRatio)), avgArc=\(String(format: "%.1f", endgameStats.avgArcWindow))
+              Endgame Mechanics (20 milestones): splits=\(totalSplitCoaches), chameleons=\(totalChameleons), phaseGates=\(totalPhaseGates), pressureBridges=\(totalPressureBridges), colorLocks=\(totalColorLocks)
+            """
+        )
+
+        #expect(endgameStats.avgArcWindow < earlyStats.avgArcWindow)
+        #expect(endgameStats.avgArcWindow <= 9.5)
+        let earlyWinRate = Double(earlyStats.wins) / 5.0
+        let endgameWinRate = Double(endgameStats.wins) / 11.0
+        #expect(
+            endgameWinRate < earlyWinRate || endgameStats.avgPeakBayFillRatio > earlyStats.avgPeakBayFillRatio,
+            "Endgame levels should exert stronger strategic resistance against a zero-lookahead greedy player than early levels"
+        )
     }
 }

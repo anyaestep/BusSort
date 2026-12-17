@@ -505,6 +505,55 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Rotating endgame challenge mutators (Levels 50+) so late levels stay fresh and distinct across hundreds of stages.
+public enum LevelMutator: String, CaseIterable, Codable, Sendable {
+    case tightDocks
+    case chameleonFleet
+    case phaseCrossroads
+    case splitRush
+    case bridgeLockdown
+    case blackoutHunt
+
+    public var title: String {
+        switch self {
+        case .tightDocks:      return "3-Bay Gauntlet"
+        case .chameleonFleet:  return "Chameleon Fleet"
+        case .phaseCrossroads: return "Phase Crossroads"
+        case .splitRush:       return "Split Coach Rush"
+        case .bridgeLockdown:  return "Bridge Lockdown"
+        case .blackoutHunt:    return "Blackout Hunt"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .tightDocks:      return "rectangle.split.3x1.fill"
+        case .chameleonFleet:  return "arrow.triangle.2.circlepath"
+        case .phaseCrossroads: return "trafficlight"
+        case .splitRush:       return "rectangle.lefthalf.inset.filled"
+        case .bridgeLockdown:  return "lock.shield.fill"
+        case .blackoutHunt:    return "questionmark.diamond.fill"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .tightDocks:
+            return "3-Bay Gauntlet — only 3 regular bays open on this terminal!"
+        case .chameleonFleet:
+            return "Chameleon Fleet — extra buses flip between 2 colors after every move!"
+        case .phaseCrossroads:
+            return "Phase Crossroads — extra alternating Red/Green gates flip every turn!"
+        case .splitRush:
+            return "Split Coach Rush — heavy front-first 2-color coaches hold bays across waves!"
+        case .bridgeLockdown:
+            return "Bridge Lockdown — extra pressure-plate bridges and color-locked coaches!"
+        case .blackoutHunt:
+            return "Blackout Hunt — extra Mystery coaches alongside 3 rare 1-of-1 color hunts!"
+        }
+    }
+}
+
 /// Configuration parameters for a level.
 public struct LevelConfig: Equatable, Codable, Sendable {
     public static let lineCount = 2
@@ -528,16 +577,26 @@ public struct LevelConfig: Equatable, Codable, Sendable {
     public let targetFillDensity: Double
     public let mysteryBusRatio: Double
     public let lockedBusCount: Int
+    /// Optional rotating endgame challenge mutator (Levels 50+, skipping breathers).
+    public let levelMutator: LevelMutator?
 
     /// Special Boss/Spike rule (Levels 25, 30, 35, 40, 45...): only the visually highlighted 6-row bottom Boarding Gate can board!
-    /// On all normal levels (`false`), 100% of the revolving circle always boards with zero hidden rules.
     public var hasStrictBoardingGate: Bool {
         levelNumber >= 25 && levelNumber % 5 == 0
     }
 
-    /// Number of leading 3-person rows allowed to board (`6` on Strict Gate Boss levels, full `28`-row circle otherwise).
+    /// Progressive boarding arc window (`6` on Boss levels, full `28` on L1–49, shrinking to `16` on L50+, `12` on L100+, `9` on L160+).
     public var boardingGateWindow: Int {
-        hasStrictBoardingGate ? 6 : 28
+        if hasStrictBoardingGate { return 6 }
+        if levelNumber >= 160 { return 9 }
+        if levelNumber >= 100 { return 12 }
+        if levelNumber >= 50 { return 16 }
+        return 28
+    }
+
+    /// True whenever only a restricted arc (`< 28` slots) at the bottom of the circle can actively board.
+    public var hasRestrictedBoardingArc: Bool {
+        boardingGateWindow < 28
     }
 
     public init(
@@ -552,7 +611,8 @@ public struct LevelConfig: Equatable, Codable, Sendable {
         maxColorRunLength: Int = 2,
         targetFillDensity: Double,
         mysteryBusRatio: Double = 0.0,
-        lockedBusCount: Int = 0
+        lockedBusCount: Int = 0,
+        levelMutator: LevelMutator? = nil
     ) {
         self.levelNumber = levelNumber
         self.layoutArchetype = layoutArchetype
@@ -566,6 +626,7 @@ public struct LevelConfig: Equatable, Codable, Sendable {
         self.targetFillDensity = targetFillDensity
         self.mysteryBusRatio = mysteryBusRatio
         self.lockedBusCount = lockedBusCount
+        self.levelMutator = levelMutator
     }
 
     /// Creates a Car/Bus Loading Sawtooth Difficulty Progression where every level has a distinct
@@ -721,14 +782,35 @@ public struct LevelConfig: Equatable, Codable, Sendable {
             // • L12+: Extra-Large 5-cell 27-seat Coaches!
             // • L15+ (every 5th): 3-Bay Boss Mode (3 regular + 1 VIP bay!)
             // • L21+: Ice-Locked Buses (🔒 2–4)
-            // • L31+: 2-Color Split Coaches (9+9 / 12+15)
+            // • L31+: Sequential 2-Color Split Coaches (front cabin locks rear cabin)
+            // • L32+: Alternating Phase Gates (Red/Green flip every move)
+            // • L36+: Color-Locked Dependency Buses
+            // • L38+: Pressure-Plate Bridges
             // • L41+: Rush-Hour Countdown Buses (⏱)
+            // • L45+: Chameleon Flip Buses & Linked Tandem Pairs
+            // • L50+: Shrinking Boarding Arc (16 -> 12 -> 9) & Rotating Endgame Level Mutators!
             let isSpike = (lvl % 5 == 0)
             let isBreather = (lvl % 5 == 1)
-            let colors: Int = lvl >= 16 ? (isBreather ? 9 : 10) : (isBreather ? 8 : 9)
-            let iceLocks: Int = lvl >= 21 ? min(6, 2 + (lvl - 21) / 3) : 0
+            let mutator: LevelMutator?
+            if lvl >= 50 && !isBreather {
+                let allMutators = LevelMutator.allCases
+                // Coprime stride (5 vs 6 mutators and 16 layouts) maximizes (layout, mutator) novelty across 96+ levels
+                let mutatorIdx = ((lvl - 50) * 5) % allMutators.count
+                mutator = allMutators[mutatorIdx]
+            } else {
+                mutator = nil
+            }
+            let colors: Int
+            if lvl >= 120 {
+                colors = isBreather ? 10 : 11
+            } else if lvl >= 16 {
+                colors = isBreather ? 9 : 10
+            } else {
+                colors = isBreather ? 8 : 9
+            }
+            let iceLocks: Int = lvl >= 21 ? min(7, 2 + (lvl - 21) / 3) : 0
             let capacities: [Int] = lvl >= 12 ? [3, 9, 18, 27] : [3, 9, 18]
-            let bays: Int = (lvl >= 15 && isSpike) ? 4 : LevelConfig.initialBayCount
+            let bays: Int = ((lvl >= 15 && isSpike) || mutator == .tightDocks) ? 4 : LevelConfig.initialBayCount
             return LevelConfig(
                 levelNumber: lvl,
                 layoutArchetype: archetype,
@@ -737,10 +819,11 @@ public struct LevelConfig: Equatable, Codable, Sendable {
                 holdingBayCount: bays,
                 allowedCapacities: capacities,
                 colorCount: colors,
-                queueShuffleWindow: isBreather ? 3 : (isSpike ? 4 : 3),
+                queueShuffleWindow: isBreather ? 3 : ((isSpike || lvl >= 100) ? 4 : 3),
                 maxColorRunLength: 1,
-                targetFillDensity: isSpike ? 0.96 : (isBreather ? 0.84 : 0.92),
-                lockedBusCount: iceLocks
+                targetFillDensity: isSpike ? 0.96 : (isBreather ? 0.84 : (lvl >= 100 ? 0.95 : 0.92)),
+                lockedBusCount: iceLocks,
+                levelMutator: mutator
             )
         }
     }

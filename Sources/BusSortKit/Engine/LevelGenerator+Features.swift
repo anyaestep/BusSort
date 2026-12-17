@@ -333,7 +333,9 @@ extension LevelGenerator {
             !bus.isWildcard &&
             bus.secondaryColor == nil &&
             bus.moveDeadline == nil &&
-            bus.linkedGroupID == nil
+            bus.linkedGroupID == nil &&
+            bus.requiredUnlockColor == nil &&
+            !bus.isChameleon
         }
 
         func areOrthogonallyAdjacent(_ a: Bus, _ b: Bus) -> Bool {
@@ -537,18 +539,260 @@ extension LevelGenerator {
         return barriers
     }
 
+    // MARK: - Move-Index Map Helper (Accounts for Linked Tandem Pairs)
+
+    /// Maps each bus ID in `solutionOrder` to its exact dispatch move index (0-based),
+    /// counting a Linked Tandem Pair dispatched together as 1 move.
+    static func moveIndexMap(buses: [Bus], solutionOrder: [UUID]) -> [UUID: Int] {
+        var busByID: [UUID: Bus] = [:]
+        busByID.reserveCapacity(buses.count)
+        for b in buses { busByID[b.id] = b }
+
+        var result: [UUID: Int] = [:]
+        result.reserveCapacity(solutionOrder.count)
+        var consumed = Set<UUID>()
+        var moveIdx = 0
+
+        for busID in solutionOrder {
+            if consumed.contains(busID) { continue }
+            result[busID] = moveIdx
+            consumed.insert(busID)
+            if let bus = busByID[busID], let groupID = bus.linkedGroupID {
+                if let partner = buses.first(where: { $0.id != busID && $0.linkedGroupID == groupID }) {
+                    result[partner.id] = moveIdx
+                    consumed.insert(partner.id)
+                }
+            }
+            moveIdx += 1
+        }
+        return result
+    }
+
+    // MARK: - Step 2b+: Chameleon Flip Buses (Levels 45+ & `chameleonFleet`)
+
+    /// Assigns Chameleon Flip Buses that swap between two colors on every move while `.inLot`.
+    /// Initialized using exact `moveIndex % 2` so along `solutionOrder` each bus lands on its parity color.
+    static func assignChameleonBuses(
+        config: LevelConfig,
+        buses: inout [Bus],
+        solutionOrder: [UUID],
+        rng: inout SeededRandomGenerator
+    ) {
+        guard config.levelNumber >= 45 || config.levelMutator == .chameleonFleet else { return }
+        let targetCount: Int = config.levelMutator == .chameleonFleet
+            ? min(6, max(4, config.levelNumber / 40 + 3))
+            : min(3, 2 + (config.levelNumber - 45) / 35)
+
+        let coreCount = max(3, min(PassengerColor.cheerfulCoreOrder.count, config.colorCount))
+        let corePalette = Array(PassengerColor.cheerfulCoreOrder.prefix(coreCount))
+        let moveByID = moveIndexMap(buses: buses, solutionOrder: solutionOrder)
+
+        var eligibleIndices: [Int] = []
+        for idx in buses.indices {
+            let b = buses[idx]
+            guard b.layer == 0,
+                  !b.isMystery,
+                  b.lockRemaining == 0,
+                  !b.isWildcard,
+                  b.secondaryColor == nil,
+                  b.moveDeadline == nil,
+                  b.linkedGroupID == nil,
+                  b.requiredUnlockColor == nil,
+                  !b.color.isRare,
+                  (moveByID[b.id] ?? 0) >= 2 else { continue }
+            eligibleIndices.append(idx)
+        }
+        eligibleIndices.shuffle(using: &rng)
+
+        var placed = 0
+        for idx in eligibleIndices where placed < targetCount {
+            let parityColor = buses[idx].color
+            guard let altColor = corePalette.filter({ $0 != parityColor }).randomElement(using: &rng) else { continue }
+            let moveIdx = moveByID[buses[idx].id] ?? 0
+            buses[idx].chameleonParityColor = parityColor
+            if moveIdx % 2 == 0 {
+                buses[idx].color = parityColor
+                buses[idx].chameleonAlternateColor = altColor
+            } else {
+                // Odd solution move -> start on altColor so `moveIdx` flips land cleanly on `parityColor`
+                buses[idx].color = altColor
+                buses[idx].chameleonAlternateColor = parityColor
+            }
+            placed += 1
+        }
+    }
+
+    // MARK: - Step 2c+: Alternating Phase Gates (Levels 32+ & `phaseCrossroads`)
+
+    /// Places 1–2 Alternating Phase Gates (2–3 on `phaseCrossroads`) on empty exit-ray cells where
+    /// all crossing buses share the same `moveIndex % 2` parity, guaranteeing 100% booster-free solvability.
+    static func placePhaseGates(
+        config: LevelConfig,
+        buses: [Bus],
+        obstacleSet: Set<GridCoord>,
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier],
+        solutionOrder: [UUID],
+        rng: inout SeededRandomGenerator
+    ) -> [PhaseGate] {
+        guard config.levelNumber >= 32 || config.levelMutator == .phaseCrossroads else { return [] }
+        let targetGates: Int = config.levelMutator == .phaseCrossroads
+            ? 3
+            : (config.levelNumber >= 55 ? 2 : 1)
+        let rows = config.gridRows
+        let cols = config.gridCols
+
+        var forbidden = obstacleSet
+        forbidden.formUnion(tunnels.map(\.coord))
+        forbidden.formUnion(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
+        forbidden.formUnion(barriers.map(\.coord))
+        for bus in buses {
+            forbidden.formUnion(bus.cells)
+        }
+
+        let moveByID = moveIndexMap(buses: buses, solutionOrder: solutionOrder)
+        let allBuses = buses + tunnels.flatMap(\.queuedBuses)
+
+        var crossingMovesByCell: [GridCoord: [Int]] = [:]
+        for bus in allBuses {
+            guard let moveIdx = moveByID[bus.id] else { continue }
+            let ray = exitRayCells(from: bus.headCell, direction: bus.direction, rows: rows, cols: cols)
+            for cell in ray where !forbidden.contains(cell) {
+                crossingMovesByCell[cell, default: []].append(moveIdx)
+            }
+        }
+
+        var candidateCells: [(coord: GridCoord, parity: Int)] = []
+        for (coord, moves) in crossingMovesByCell {
+            guard let maxMove = moves.max(), maxMove >= 2 else { continue }
+            let parity = moves[0] % 2
+            if moves.allSatisfy({ $0 % 2 == parity }) {
+                candidateCells.append((coord, parity))
+            }
+        }
+        candidateCells.sort { ($0.coord.row, $0.coord.col) < ($1.coord.row, $1.coord.col) }
+        candidateCells.shuffle(using: &rng)
+
+        var gates: [PhaseGate] = []
+        var usedCoords = Set<GridCoord>()
+        for cand in candidateCells where gates.count < targetGates {
+            guard !usedCoords.contains(cand.coord) else { continue }
+            // Keep gates spaced apart for clean board readability
+            if usedCoords.contains(where: { abs($0.row - cand.coord.row) + abs($0.col - cand.coord.col) <= 2 }) {
+                continue
+            }
+            usedCoords.insert(cand.coord)
+            gates.append(PhaseGate(coord: cand.coord, phaseGroup: cand.parity, isOpen: cand.parity == 0))
+        }
+        return gates
+    }
+
+    // MARK: - Step 2c++: Pressure-Plate Bridges (Levels 38+ & `bridgeLockdown`)
+
+    /// Places 1 Pressure-Plate Bridge (2 on `bridgeLockdown`) pairing a bridge tile on a bus's exit ray
+    /// with a pressure plate underneath a surface bus that departs STRICTLY LATER in `solutionOrder`.
+    static func placePressureBridges(
+        config: LevelConfig,
+        buses: [Bus],
+        obstacleSet: Set<GridCoord>,
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier],
+        phaseGates: [PhaseGate],
+        solutionOrder: [UUID],
+        rng: inout SeededRandomGenerator
+    ) -> [PressureBridge] {
+        guard config.levelNumber >= 38 || config.levelMutator == .bridgeLockdown else { return [] }
+        let targetBridges: Int = config.levelMutator == .bridgeLockdown ? 2 : 1
+        let rows = config.gridRows
+        let cols = config.gridCols
+
+        var occupiedOrFeature = obstacleSet
+        occupiedOrFeature.formUnion(tunnels.map(\.coord))
+        occupiedOrFeature.formUnion(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
+        occupiedOrFeature.formUnion(barriers.map(\.coord))
+        occupiedOrFeature.formUnion(phaseGates.map(\.coord))
+
+        var allBusCells = Set<GridCoord>()
+        for bus in buses { allBusCells.formUnion(bus.cells) }
+        let bridgeForbidden = occupiedOrFeature.union(allBusCells)
+
+        let stepByID = Dictionary(uniqueKeysWithValues: solutionOrder.enumerated().map { ($1, $0) })
+        let allBuses = buses + tunnels.flatMap(\.queuedBuses)
+
+        var maxCrossingStepByCell: [GridCoord: Int] = [:]
+        var crossingCountByCell: [GridCoord: Int] = [:]
+        for bus in allBuses {
+            guard let step = stepByID[bus.id] else { continue }
+            let ray = exitRayCells(from: bus.headCell, direction: bus.direction, rows: rows, cols: cols)
+            for cell in ray where !bridgeForbidden.contains(cell) {
+                crossingCountByCell[cell, default: 0] += 1
+                maxCrossingStepByCell[cell] = max(maxCrossingStepByCell[cell] ?? -1, step)
+            }
+        }
+
+        // Eligible holding buses sitting on a plate (surface, non-mystery, non-tandem, departing late enough)
+        let holdingCandidates = buses.filter { bus in
+            bus.layer == 0 &&
+            !bus.isMystery &&
+            bus.linkedGroupID == nil &&
+            !bus.cells.isEmpty &&
+            !occupiedOrFeature.contains(bus.cells[0])
+        }.shuffled(using: &rng)
+
+        var bridgeCandidates = maxCrossingStepByCell
+            .filter { (crossingCountByCell[$0.key] ?? 0) >= 1 && $0.value >= 1 }
+            .map { ($0.key, $0.value) }
+            .sorted { ($0.0.row, $0.0.col) < ($1.0.row, $1.0.col) }
+        bridgeCandidates.shuffle(using: &rng)
+
+        var bridges: [PressureBridge] = []
+        var usedBridgeCoords = Set<GridCoord>()
+        var usedPlateBusIDs = Set<UUID>()
+        var usedColors = Set<PassengerColor>()
+
+        for (bridgeCoord, maxCrossStep) in bridgeCandidates where bridges.count < targetBridges {
+            guard !usedBridgeCoords.contains(bridgeCoord) else { continue }
+            // Find a holding bus P whose solution step is strictly AFTER every bus crossing `bridgeCoord`
+            guard let holder = holdingCandidates.first(where: { bus in
+                guard !usedPlateBusIDs.contains(bus.id),
+                      let holderStep = stepByID[bus.id],
+                      holderStep > maxCrossStep else { return false }
+                let plateCoord = bus.cells[0]
+                return plateCoord != bridgeCoord && !usedBridgeCoords.contains(plateCoord)
+            }) else { continue }
+
+            let accentColor = !usedColors.contains(holder.color)
+                ? holder.color
+                : (PassengerColor.cheerfulCoreOrder.first { !usedColors.contains($0) } ?? holder.color)
+            usedColors.insert(accentColor)
+            usedPlateBusIDs.insert(holder.id)
+            usedBridgeCoords.insert(bridgeCoord)
+            usedBridgeCoords.insert(holder.cells[0])
+            bridges.append(
+                PressureBridge(
+                    plateCoord: holder.cells[0],
+                    bridgeCoord: bridgeCoord,
+                    color: accentColor
+                )
+            )
+        }
+        return bridges
+    }
+
     // MARK: - Step 2d: Moving Runways (Levels 20+)
 
     /// Places 1 Moving Runway on Levels 20–39 and up to 2 Moving Runways on Levels 40+.
     /// Each runway is a contiguous 1-cell-wide strip (length 5–9) of active lot cells containing
     /// at least one surface bus oriented along the strip's axis, with zero obstacles, tunnels,
-    /// tunnel spawn cells, or barriers, verified to keep the lot 100% peelable along `solutionOrder`.
+    /// tunnel spawn cells, barriers, phase gates, or pressure bridges, verified to keep the lot 100% peelable along `solutionOrder`.
     static func placeMovingRunways(
         config: LevelConfig,
         buses: [Bus],
         obstacleSet: Set<GridCoord>,
         tunnels: [GarageTunnel],
         barriers: [ColorBarrier],
+        phaseGates: [PhaseGate] = [],
+        pressureBridges: [PressureBridge] = [],
         solutionOrder: [UUID],
         rng: inout SeededRandomGenerator
     ) -> [MovingRunway] {
@@ -562,6 +806,11 @@ extension LevelGenerator {
         forbidden.formUnion(tunnels.map(\.coord))
         forbidden.formUnion(tunnels.flatMap { $0.queuedBuses.first?.cells ?? [] })
         forbidden.formUnion(barriers.map(\.coord))
+        forbidden.formUnion(phaseGates.map(\.coord))
+        for bridge in pressureBridges {
+            forbidden.insert(bridge.plateCoord)
+            forbidden.insert(bridge.bridgeCoord)
+        }
 
         let surfaceBuses = buses.filter { $0.state == .inLot && $0.layer == 0 }
         var surfaceOccupied = Set<GridCoord>()
@@ -833,10 +1082,12 @@ extension LevelGenerator {
             }
         }
 
-        // Pre-pick Mystery (?) bus steps starting Level 11+ (scales 2 -> 10 buses, never on opening 4 moves or 1-of-1 rare buses)
+        // Pre-pick Mystery (?) bus steps starting Level 11+ (scales 2 -> 10 buses, up to 12 on Blackout Hunt, never on opening 4 moves or 1-of-1 rare buses)
         var mysterySteps: Set<Int> = []
         if config.levelNumber >= 11 && surfaceSteps.count >= 10 {
-            let targetMystery = min(10, 2 + (config.levelNumber - 11))
+            let maxMystery = config.levelMutator == .blackoutHunt ? 12 : 10
+            let baseMystery = config.levelMutator == .blackoutHunt ? 8 : 2
+            let targetMystery = min(maxMystery, baseMystery + (config.levelNumber - 11))
             let eligible = surfaceSteps.filter { $0 >= 4 && rareAssignments[$0] == nil }.shuffled(using: &rng)
             mysterySteps = Set(eligible.prefix(targetMystery))
         }
@@ -919,9 +1170,11 @@ extension LevelGenerator {
             }
         }
 
-        // L31+: 2-Color Split Articulated Coaches (2–5 coaches with capacity >= 18 get a 2nd rear cabin color!)
-        if config.levelNumber >= 31 {
-            let targetSplits = min(5, 2 + (config.levelNumber - 31) / 4)
+        // L31+: Sequential 2-Color Split Articulated Coaches (2–5 coaches, or 5–7 on Split Coach Rush!)
+        if config.levelNumber >= 31 || config.levelMutator == .splitRush {
+            let targetSplits: Int = config.levelMutator == .splitRush
+                ? min(7, 5 + (config.levelNumber / 50))
+                : min(5, 2 + max(0, config.levelNumber - 31) / 4)
             let eligibleSplitSteps = solutionOrder.enumerated().compactMap { (solStep, busID) -> (Int, Int)? in
                 guard let idx = indexByID[busID] else { return nil }
                 let b = buses[idx]
@@ -937,6 +1190,34 @@ extension LevelGenerator {
             }
         }
 
+        // L36+: Color-Locked Dependency Buses (stay padlocked until a full bus of `requiredUnlockColor` departs)
+        if (config.levelNumber >= 36 || config.levelMutator == .bridgeLockdown) && surfaceSteps.count >= 12 {
+            let targetColorLocks: Int = config.levelMutator == .bridgeLockdown ? 3 : (config.levelNumber >= 80 ? 2 : 1)
+            let eligibleSteps = surfaceSteps.filter { $0 >= 6 }.shuffled(using: &rng)
+            var placedColorLocks = 0
+            for step in eligibleSteps where placedColorLocks < targetColorLocks {
+                guard let idx = indexByID[solutionOrder[step]] else { continue }
+                let b = buses[idx]
+                guard b.layer == 0,
+                      !b.isMystery,
+                      b.lockRemaining == 0,
+                      b.secondaryColor == nil,
+                      !b.color.isRare,
+                      b.moveDeadline == nil else { continue }
+                // Pick an unlock color from a strictly earlier non-wildcard surface bus (guaranteeing it departs first!)
+                let earlierColors: [PassengerColor] = (0..<max(0, step - 1)).compactMap { prevStep in
+                    guard let prevIdx = indexByID[solutionOrder[prevStep]] else { return nil }
+                    let prevBus = buses[prevIdx]
+                    guard prevBus.layer == 0, !prevBus.isWildcard, !prevBus.color.isRare, prevBus.color != b.color else { return nil }
+                    return prevBus.color
+                }
+                if let reqColor = earlierColors.randomElement(using: &rng) {
+                    buses[idx].requiredUnlockColor = reqColor
+                    placedColorLocks += 1
+                }
+            }
+        }
+
         // L41+: Rush-Hour Countdown Buses (1–3 mid-depth buses that must be dispatched before their move timer hits 0!)
         if config.levelNumber >= 41 && surfaceSteps.count >= 12 {
             let targetTimers = min(3, 1 + (config.levelNumber - 41) / 5)
@@ -946,7 +1227,7 @@ extension LevelGenerator {
                 var placedTimers = 0
                 for step in eligibleTimerSteps where placedTimers < targetTimers {
                     guard let idx = indexByID[solutionOrder[step]] else { continue }
-                    guard buses[idx].layer == 0 && !buses[idx].isMystery && buses[idx].lockRemaining == 0 else { continue }
+                    guard buses[idx].layer == 0 && !buses[idx].isMystery && buses[idx].lockRemaining == 0 && buses[idx].requiredUnlockColor == nil else { continue }
                     buses[idx].moveDeadline = step + Int.random(in: 5...8, using: &rng)
                     placedTimers += 1
                 }
@@ -965,7 +1246,8 @@ extension LevelGenerator {
                       !b.color.isRare,
                       !b.isMystery,
                       b.moveDeadline == nil,
-                      b.lockRemaining == 0 else { return nil }
+                      b.lockRemaining == 0,
+                      b.requiredUnlockColor == nil else { return nil }
                 return (solStep, idx)
             }
             if let chosen = eligibleWildcard.first {

@@ -470,23 +470,27 @@ private struct PromenadeTroughView: View {
 
             // C. Boarding gate arch & downward chevron at 6 o'clock pointing straight into the dock
             if hasStrictBoardingGate {
-                let gateFrac = CGFloat(boardingGateWindow) / CGFloat(StationQueuesView.revolvingCircleCapacity)
-                let startTrim = max(0.0, 0.25 - gateFrac * 0.52)
-                let endTrim = min(1.0, 0.25 + gateFrac * 0.52)
+                let rawFrac = CGFloat(boardingGateWindow) / CGFloat(StationQueuesView.revolvingCircleCapacity)
+                let arcFrac = min(0.94, max(0.12, rawFrac * 1.04))
+                let arcRotation = Angle(degrees: 90.0 - Double(arcFrac) * 180.0)
+                let isBossStrictGate = boardingGateWindow <= 6
+                let arcPillText = isBossStrictGate ? "GATE" : "ARC \(boardingGateWindow)"
                 Circle()
-                    .trim(from: startTrim, to: endTrim)
+                    .trim(from: 0.0, to: arcFrac)
                     .stroke(Theme.gold, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .rotationEffect(arcRotation)
                     .frame(width: outerRadius * 2 + 2.5, height: outerRadius * 2 + 2.5)
                     .shadow(color: Theme.gold.opacity(0.65), radius: 5)
                     .position(circleCenter)
                 Circle()
-                    .trim(from: startTrim, to: endTrim)
+                    .trim(from: 0.0, to: arcFrac)
                     .stroke(Theme.gold.opacity(0.90), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(arcRotation)
                     .frame(width: innerRadius * 2 - 1.0, height: innerRadius * 2 - 1.0)
                     .position(circleCenter)
 
                 HStack(spacing: 2.5) {
-                    Text("GATE")
+                    Text(arcPillText)
                         .font(.system(size: 6.5, weight: .black, design: .rounded))
                         .tracking(0.6)
                     Image(systemName: "chevron.down")
@@ -534,7 +538,7 @@ private struct PromenadeTroughView: View {
                     Circle()
                         .fill(hasStrictBoardingGate ? Theme.gold : badgeClr)
                         .frame(width: 5, height: 5)
-                    Text(hasStrictBoardingGate ? "GATE ONLY" : layoutArchetype.difficultyBadge.capitalized)
+                    Text(hasStrictBoardingGate ? (boardingGateWindow <= 6 ? "GATE ONLY" : "ARC \(boardingGateWindow)") : layoutArchetype.difficultyBadge.capitalized)
                         .font(.system(size: max(7.5, innerRadius * 0.14), weight: .bold, design: .rounded))
                         .foregroundStyle(hasStrictBoardingGate ? Color(red: 0.72, green: 0.44, blue: 0.02) : badgeClr)
                 }

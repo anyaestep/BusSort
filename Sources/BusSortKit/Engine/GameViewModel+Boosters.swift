@@ -202,6 +202,8 @@ extension GameViewModel {
             tunnels: tunnels,
             barriers: barriers,
             runways: runways,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges,
             turboBayIndex: turboBayIndex,
             turboBayColor: turboBayColor
         )
@@ -230,6 +232,8 @@ extension GameViewModel {
             self.tunnels = last.tunnels
             self.barriers = last.barriers
             self.runways = last.runways
+            self.phaseGates = last.phaseGates
+            self.pressureBridges = last.pressureBridges
             self.turboBayIndex = last.turboBayIndex
             self.turboBayColor = last.turboBayColor
             self.refreshTurboBayColorIfStale()
@@ -266,7 +270,7 @@ extension GameViewModel {
     /// Highlights the best next unblocked bus to tap:
     /// 1) Urgent unblocked Rush-Hour Countdown buses (`moveDeadline <= 5`), lowest deadline first
     /// 2) Earliest unblocked bus in `solutionOrder` whose `activeAcceptedColors` matches a reachable passenger
-    /// 3) Any unblocked bus matching a reachable passenger (including Split Coach `secondaryColor`)
+    /// 3) Any unblocked bus matching a reachable passenger
     /// 4) Earliest unblocked bus in `solutionOrder`
     public func requestHint() {
         guard status == .playing else { return }
@@ -275,17 +279,37 @@ extension GameViewModel {
         let occupancy = makeOccupancyIndex()
 
         func isHintable(_ b: Bus) -> Bool {
-            guard b.state == .inLot, b.layer == 0, !b.isLocked else { return false }
+            guard b.state == .inLot, b.layer == 0, !b.isLocked, !b.isColorLocked else { return false }
             if let groupID = b.linkedGroupID,
                let partner = buses.first(where: {
                    $0.state == .inLot && $0.layer == 0 && $0.id != b.id && $0.linkedGroupID == groupID
                }) {
-                guard !partner.isLocked, emptyRegularBayCount >= 2 else { return false }
+                guard !partner.isLocked, !partner.isColorLocked, emptyRegularBayCount >= 2 else { return false }
                 let pairIDs: Set<UUID> = [b.id, partner.id]
-                return occupancy.inspectExitRay(for: b, buses: buses, barriers: barriers, ignoringBusIDs: pairIDs).canExit &&
-                       occupancy.inspectExitRay(for: partner, buses: buses, barriers: barriers, ignoringBusIDs: pairIDs).canExit
+                return occupancy.inspectExitRay(
+                    for: b,
+                    buses: buses,
+                    barriers: barriers,
+                    phaseGates: phaseGates,
+                    pressureBridges: pressureBridges,
+                    ignoringBusIDs: pairIDs
+                ).canExit &&
+                occupancy.inspectExitRay(
+                    for: partner,
+                    buses: buses,
+                    barriers: barriers,
+                    phaseGates: phaseGates,
+                    pressureBridges: pressureBridges,
+                    ignoringBusIDs: pairIDs
+                ).canExit
             }
-            return occupancy.inspectExitRay(for: b, buses: buses, barriers: barriers).canExit
+            return occupancy.inspectExitRay(
+                for: b,
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            ).canExit
         }
 
         let unblockedBuses = buses.filter(isHintable)
@@ -341,6 +365,32 @@ extension GameViewModel {
             if vm.blockedBarrierID == barrierID {
                 withAnimation(.easeOut(duration: 0.2)) {
                     vm.blockedBarrierID = nil
+                }
+            }
+        }
+    }
+
+    func flashBlockedPhaseGate(_ gateID: UUID) {
+        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
+            blockedPhaseGateID = gateID
+        }
+        scheduleAfter(seconds: 0.45) { vm in
+            if vm.blockedPhaseGateID == gateID {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    vm.blockedPhaseGateID = nil
+                }
+            }
+        }
+    }
+
+    func flashBlockedPressureBridge(_ bridgeID: UUID) {
+        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
+            blockedPressureBridgeID = bridgeID
+        }
+        scheduleAfter(seconds: 0.45) { vm in
+            if vm.blockedPressureBridgeID == bridgeID {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    vm.blockedPressureBridgeID = nil
                 }
             }
         }

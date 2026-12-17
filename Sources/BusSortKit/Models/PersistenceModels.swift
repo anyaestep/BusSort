@@ -9,6 +9,8 @@ public struct SavedActiveLevelState: Equatable, Codable, Sendable {
     public let tunnels: [GarageTunnel]?
     public let barriers: [ColorBarrier]?
     public let runways: [MovingRunway]?
+    public let phaseGates: [PhaseGate]?
+    public let pressureBridges: [PressureBridge]?
     public let turboBayIndex: Int?
     public let turboBayColor: PassengerColor?
     public let holdingBays: [UUID?]
@@ -30,6 +32,8 @@ public struct SavedActiveLevelState: Equatable, Codable, Sendable {
         tunnels: [GarageTunnel]? = [],
         barriers: [ColorBarrier]? = [],
         runways: [MovingRunway]? = nil,
+        phaseGates: [PhaseGate]? = nil,
+        pressureBridges: [PressureBridge]? = nil,
         turboBayIndex: Int? = nil,
         turboBayColor: PassengerColor? = nil,
         holdingBays: [UUID?],
@@ -49,6 +53,8 @@ public struct SavedActiveLevelState: Equatable, Codable, Sendable {
         self.tunnels = tunnels
         self.barriers = barriers
         self.runways = runways
+        self.phaseGates = phaseGates
+        self.pressureBridges = pressureBridges
         self.turboBayIndex = turboBayIndex
         self.turboBayColor = turboBayColor
         self.holdingBays = holdingBays

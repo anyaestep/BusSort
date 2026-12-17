@@ -64,15 +64,17 @@ struct GameGuideSheet: View {
                         }
 
                         guideRow(
-                            title: "Half-and-Half (Split) Coach",
-                            subtitle: "Front half boards the front color, rear half boards the back color. Departs only once BOTH halves are full!"
+                            title: "Sequential Split Coach",
+                            subtitle: "Front cabin must fill 100% before the rear lock opens! Plan both colors in sequence — it departs only when BOTH halves are full."
                         ) {
                             UniformBusSpriteView(
                                 color: .crimson,
                                 secondaryColor: .cyan,
                                 capacity: 18,
                                 thickness: 18,
-                                length: 54
+                                length: 54,
+                                isRearCabinLocked: true,
+                                uprightCounterRotation: .degrees(-90)
                             )
                             .rotationEffect(.degrees(90))
                             .frame(width: 56, height: 22)
@@ -141,8 +143,8 @@ struct GameGuideSheet: View {
                         }
 
                         guideRow(
-                            title: "Planter Curb & Boss Gold Gate",
-                            subtitle: "Curbs block exit lanes permanently. On Boss levels (every 5th from L25), only the 6 bright rows inside the gold GATE can board."
+                            title: "Planter Curb & Shrinking Boarding Arc",
+                            subtitle: "Curbs block lanes permanently. Starting at Level 50, the golden boarding arc shrinks progressively (16 → 12 → 9 rows), tightening to a 6-row Boss GATE every 5th level from L25!"
                         ) {
                             VStack(spacing: 4) {
                                 HStack(spacing: 2) {
@@ -408,6 +410,99 @@ struct GameGuideSheet: View {
                                 .shadow(color: PassengerColor.magenta.primaryColor.opacity(0.32), radius: 2, y: 1)
                             }
                             .frame(width: 56, height: 34)
+                        }
+
+                        guideRow(
+                            title: "Alternating Phase Gate (Level 32+)",
+                            subtitle: "Flips between GREEN (passable) and RED (blocked) after every bus you dispatch. Time your move to cross on GREEN!"
+                        ) {
+                            HStack(spacing: 6) {
+                                PhaseGateTileView(
+                                    gate: PhaseGate(coord: GridCoord(row: 0, col: 0), isOpen: true),
+                                    tileSize: 22,
+                                    isBlocked: false
+                                )
+                                PhaseGateTileView(
+                                    gate: PhaseGate(coord: GridCoord(row: 0, col: 1), isOpen: false),
+                                    tileSize: 22,
+                                    isBlocked: false
+                                )
+                            }
+                            .frame(width: 56, height: 28)
+                        }
+
+                        guideRow(
+                            title: "Color-Locked Bus (Level 36+)",
+                            subtitle: "Marked with a colored padlock. Depart any full bus of the lock's color first to release this coach!"
+                        ) {
+                            UniformBusSpriteView(
+                                color: .cobalt,
+                                capacity: 9,
+                                thickness: 18,
+                                length: 46,
+                                requiredUnlockColor: .amber,
+                                uprightCounterRotation: .degrees(-90)
+                            )
+                            .rotationEffect(.degrees(90))
+                            .frame(width: 56, height: 22)
+                        }
+
+                        guideRow(
+                            title: "Pressure-Plate Bridge (Level 38+)",
+                            subtitle: "The bridge stays open ONLY while a bus sits on its matching color plate. Send crossing buses BEFORE clearing the plate!"
+                        ) {
+                            HStack(spacing: 6) {
+                                PressurePlateTileView(
+                                    bridge: PressureBridge(plateCoord: GridCoord(row: 0, col: 0), bridgeCoord: GridCoord(row: 0, col: 1), color: .cyan),
+                                    tileSize: 22,
+                                    isPressed: true
+                                )
+                                PressureBridgeTileView(
+                                    bridge: PressureBridge(plateCoord: GridCoord(row: 0, col: 0), bridgeCoord: GridCoord(row: 0, col: 1), color: .cyan),
+                                    tileSize: 22,
+                                    isOpen: true,
+                                    isBlocked: false
+                                )
+                            }
+                            .frame(width: 56, height: 28)
+                        }
+
+                        guideRow(
+                            title: "Chameleon Flip Bus (Level 45+)",
+                            subtitle: "Alternates between two colors after every move in the lot! Tap it on the color you want — it locks in when dispatched."
+                        ) {
+                            UniformBusSpriteView(
+                                color: .emerald,
+                                capacity: 9,
+                                thickness: 18,
+                                length: 46,
+                                chameleonAlternateColor: .magenta,
+                                uprightCounterRotation: .degrees(-90)
+                            )
+                            .rotationEffect(.degrees(90))
+                            .frame(width: 56, height: 22)
+                        }
+
+                        guideRow(
+                            title: "Rotating Endgame Mutators (Level 50+)",
+                            subtitle: "Every level from L50 onward introduces a rotating modifier chip (Tight Docks, Chameleon Fleet, Phase Crossroads, Split Rush, Bridge Lockdown, or Blackout Hunt). Tap the chip anytime for details!"
+                        ) {
+                            HStack(spacing: 3) {
+                                Image(systemName: LevelMutator.phaseCrossroads.iconName)
+                                    .font(.system(size: 10, weight: .black))
+                                    .foregroundStyle(Theme.gold)
+                                Text("L50+")
+                                    .font(.system(size: 10, weight: .black, design: .rounded))
+                                    .foregroundStyle(Theme.ink)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(Theme.card)
+                                    .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.75), lineWidth: 1.1))
+                            )
+                            .frame(width: 56, height: 28)
                         }
                     }
                 }

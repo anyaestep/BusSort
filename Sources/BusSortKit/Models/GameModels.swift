@@ -191,6 +191,12 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
     public var layer: Int
     /// Optional coupling group ID for Linked Tandem Pairs (Levels 45+): tapping either bus dispatches both together.
     public var linkedGroupID: UUID?
+    /// Optional alternate color for Chameleon Flip Buses (Levels 45+): swaps with `color` after every move while `.inLot`.
+    public var chameleonAlternateColor: PassengerColor?
+    /// Original generated parity color for a Chameleon Flip Bus so locking onto the alternate color preserves global seat parity.
+    public var chameleonParityColor: PassengerColor?
+    /// Optional dependency lock color (Levels 36+): this bus stays padlocked until a full bus of `requiredUnlockColor` departs.
+    public var requiredUnlockColor: PassengerColor?
 
     public init(
         id: UUID = UUID(),
@@ -208,7 +214,10 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         isWildcard: Bool = false,
         hasAdoptedWildcardColor: Bool = false,
         layer: Int = 0,
-        linkedGroupID: UUID? = nil
+        linkedGroupID: UUID? = nil,
+        chameleonAlternateColor: PassengerColor? = nil,
+        chameleonParityColor: PassengerColor? = nil,
+        requiredUnlockColor: PassengerColor? = nil
     ) {
         self.id = id
         self.color = color
@@ -227,6 +236,9 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         self.hasAdoptedWildcardColor = hasAdoptedWildcardColor
         self.layer = max(0, layer)
         self.linkedGroupID = linkedGroupID
+        self.chameleonAlternateColor = (chameleonAlternateColor == color) ? nil : chameleonAlternateColor
+        self.chameleonParityColor = chameleonParityColor ?? (self.chameleonAlternateColor != nil ? color : nil)
+        self.requiredUnlockColor = requiredUnlockColor
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -234,6 +246,7 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         case secondaryColor, secondaryBoardedCount, moveDeadline
         case isWildcard, hasAdoptedWildcardColor
         case layer, linkedGroupID
+        case chameleonAlternateColor, chameleonParityColor, requiredUnlockColor
     }
 
     public init(from decoder: Decoder) throws {
@@ -255,6 +268,11 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         self.hasAdoptedWildcardColor = try c.decodeIfPresent(Bool.self, forKey: .hasAdoptedWildcardColor) ?? false
         self.layer = max(0, try c.decodeIfPresent(Int.self, forKey: .layer) ?? 0)
         self.linkedGroupID = try c.decodeIfPresent(UUID.self, forKey: .linkedGroupID)
+        let rawChamAlt = try c.decodeIfPresent(PassengerColor.self, forKey: .chameleonAlternateColor)
+        self.chameleonAlternateColor = (rawChamAlt == self.color) ? nil : rawChamAlt
+        self.chameleonParityColor = try c.decodeIfPresent(PassengerColor.self, forKey: .chameleonParityColor)
+            ?? (self.chameleonAlternateColor != nil ? self.color : nil)
+        self.requiredUnlockColor = try c.decodeIfPresent(PassengerColor.self, forKey: .requiredUnlockColor)
         let rawBoarded = max(0, try c.decode(Int.self, forKey: .boardedCount))
         let rawSecBoarded = max(0, try c.decodeIfPresent(Int.self, forKey: .secondaryBoardedCount) ?? 0)
         self.boardedCount = min(rawBoarded, normCap)
@@ -345,6 +363,19 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         isWildcard && !hasAdoptedWildcardColor
     }
 
+    public var isChameleon: Bool {
+        chameleonAlternateColor != nil
+    }
+
+    public var isColorLocked: Bool {
+        requiredUnlockColor != nil
+    }
+
+    /// True when a Split Coach's rear cabin is still sealed behind its front cabin (front must fill 100% first).
+    public var isRearCabinLocked: Bool {
+        isSplitCoach && boardedCount < primaryCapacity
+    }
+
     public func acceptsColor(_ passengerColor: PassengerColor) -> Bool {
         if isUnassignedWildcard && boardedCount < capacity {
             return true
@@ -352,7 +383,10 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         if passengerColor == color && boardedCount < primaryCapacity {
             return true
         }
-        if let sec = secondaryColor, passengerColor == sec && secondaryBoardedCount < secondaryCapacity {
+        // Sequential Front-First Split Coach rule: rear cabin only unlocks once the front cabin is 100% full!
+        if let sec = secondaryColor,
+           boardedCount >= primaryCapacity,
+           passengerColor == sec && secondaryBoardedCount < secondaryCapacity {
             return true
         }
         return false
@@ -362,14 +396,13 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
         if isUnassignedWildcard && boardedCount < capacity {
             return PassengerColor.allCases
         }
-        var result: [PassengerColor] = []
         if boardedCount < primaryCapacity {
-            result.append(color)
+            return [color]
         }
         if let sec = secondaryColor, secondaryBoardedCount < secondaryCapacity {
-            result.append(sec)
+            return [sec]
         }
-        return result
+        return []
     }
 
     public var isLocked: Bool {
@@ -611,6 +644,50 @@ public struct MovingRunway: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+/// An Alternating Phase Gate on the parking lot (Levels 32+):
+/// Flips between Open (Green) and Closed (Red) after every valid bus dispatch!
+public struct PhaseGate: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    public let coord: GridCoord
+    /// `0` = Phase A (open on even moves), `1` = Phase B (open on odd moves).
+    public let phaseGroup: Int
+    /// Whether this gate currently allows buses to pass.
+    public var isOpen: Bool
+
+    public init(
+        id: UUID = UUID(),
+        coord: GridCoord,
+        phaseGroup: Int = 0,
+        isOpen: Bool = true
+    ) {
+        self.id = id
+        self.coord = coord
+        self.phaseGroup = phaseGroup
+        self.isOpen = isOpen
+    }
+}
+
+/// A Pressure-Plate Bridge pair on the parking lot (Levels 38+):
+/// `bridgeCoord` stays open/passable ONLY while a surface bus occupies `plateCoord`.
+public struct PressureBridge: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    public let plateCoord: GridCoord
+    public let bridgeCoord: GridCoord
+    public let color: PassengerColor
+
+    public init(
+        id: UUID = UUID(),
+        plateCoord: GridCoord,
+        bridgeCoord: GridCoord,
+        color: PassengerColor
+    ) {
+        self.id = id
+        self.plateCoord = plateCoord
+        self.bridgeCoord = bridgeCoord
+        self.color = color
+    }
+}
+
 /// Complete generated level layout ready for gameplay.
 public struct GeneratedLevel: Equatable, Codable, Sendable {
     public let config: LevelConfig
@@ -619,6 +696,8 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
     public var tunnels: [GarageTunnel]
     public var barriers: [ColorBarrier]
     public let runways: [MovingRunway]
+    public var phaseGates: [PhaseGate]
+    public var pressureBridges: [PressureBridge]
     public var circlePassengers: [Passenger]
     public var queues: [[Passenger]]
     public let solutionOrder: [UUID]
@@ -630,6 +709,8 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         tunnels: [GarageTunnel] = [],
         barriers: [ColorBarrier] = [],
         runways: [MovingRunway] = [],
+        phaseGates: [PhaseGate] = [],
+        pressureBridges: [PressureBridge] = [],
         circlePassengers: [Passenger] = [],
         queues: [[Passenger]],
         solutionOrder: [UUID]
@@ -640,13 +721,15 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         self.tunnels = tunnels
         self.barriers = barriers
         self.runways = runways
+        self.phaseGates = phaseGates
+        self.pressureBridges = pressureBridges
         self.circlePassengers = circlePassengers
         self.queues = queues
         self.solutionOrder = solutionOrder
     }
 
     private enum CodingKeys: String, CodingKey {
-        case config, buses, obstacles, tunnels, barriers, runways, circlePassengers, queues, solutionOrder
+        case config, buses, obstacles, tunnels, barriers, runways, phaseGates, pressureBridges, circlePassengers, queues, solutionOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -657,6 +740,8 @@ public struct GeneratedLevel: Equatable, Codable, Sendable {
         self.tunnels = try c.decodeIfPresent([GarageTunnel].self, forKey: .tunnels) ?? []
         self.barriers = try c.decodeIfPresent([ColorBarrier].self, forKey: .barriers) ?? []
         self.runways = try c.decodeIfPresent([MovingRunway].self, forKey: .runways) ?? []
+        self.phaseGates = try c.decodeIfPresent([PhaseGate].self, forKey: .phaseGates) ?? []
+        self.pressureBridges = try c.decodeIfPresent([PressureBridge].self, forKey: .pressureBridges) ?? []
         self.circlePassengers = try c.decodeIfPresent([Passenger].self, forKey: .circlePassengers) ?? []
         self.queues = try c.decode([[Passenger]].self, forKey: .queues)
         self.solutionOrder = try c.decode([UUID].self, forKey: .solutionOrder)

@@ -89,9 +89,13 @@ public final class GameViewModel: ObservableObject {
     @Published public internal(set) var tunnels: [GarageTunnel] = []
     @Published public internal(set) var barriers: [ColorBarrier] = []
     @Published public internal(set) var runways: [MovingRunway] = []
+    @Published public internal(set) var phaseGates: [PhaseGate] = []
+    @Published public internal(set) var pressureBridges: [PressureBridge] = []
     @Published public internal(set) var turboBayIndex: Int? = nil
     @Published public internal(set) var turboBayColor: PassengerColor? = nil
     @Published public internal(set) var blockedBarrierID: UUID? = nil
+    @Published public internal(set) var blockedPhaseGateID: UUID? = nil
+    @Published public internal(set) var blockedPressureBridgeID: UUID? = nil
     @Published public internal(set) var blockedLinkedGroupID: UUID? = nil
     @Published public internal(set) var recentlySurfacedBusIDs: Set<UUID> = []
     @Published public internal(set) var recentlySpawnedTunnelIDs: Set<UUID> = []
@@ -255,6 +259,8 @@ public final class GameViewModel: ObservableObject {
         blockedBusID = nil
         blockerBusID = nil
         blockedBarrierID = nil
+        blockedPhaseGateID = nil
+        blockedPressureBridgeID = nil
         blockedLinkedGroupID = nil
         expiredBusID = nil
     }
@@ -293,6 +299,8 @@ public final class GameViewModel: ObservableObject {
         self.tunnels = initialTunnels
         self.barriers = generated.barriers
         self.runways = generated.runways
+        self.phaseGates = generated.phaseGates
+        self.pressureBridges = generated.pressureBridges
         self.holdingBays = Array(repeating: nil, count: bayCount)
 
         var rawQueues = normalizedTwoQueues(generated.queues)
@@ -450,19 +458,38 @@ public final class GameViewModel: ObservableObject {
             buses: buses,
             obstacles: obstacles,
             tunnels: tunnels,
-            barriers: barriers
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges
         )
+    }
+
+    /// True when at least one surface `.inLot` bus currently holds `bridge.plateCoord` down.
+    public func isPressureBridgeOpen(_ bridge: PressureBridge) -> Bool {
+        LotGameplayRules.isPressureBridgeOpen(bridge, buses: buses)
     }
 
     /// Returns the first closed Color-Keyed Barrier along `bus`'s straight-line exit path before hitting
     /// any surface bus, obstacle, tunnel, or grid edge.
     public func blockingBarrier(for bus: Bus) -> ColorBarrier? {
-        makeOccupancyIndex().inspectExitRay(for: bus, buses: buses, barriers: barriers).blockingBarrier
+        makeOccupancyIndex().inspectExitRay(
+            for: bus,
+            buses: buses,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges
+        ).blockingBarrier
     }
 
     /// Checks whether a bus in the parking lot has a clear straight-line path to exit.
     public func checkExitPath(for bus: Bus) -> (canExit: Bool, blocker: Bus?) {
-        let result = makeOccupancyIndex().inspectExitRay(for: bus, buses: buses, barriers: barriers)
+        let result = makeOccupancyIndex().inspectExitRay(
+            for: bus,
+            buses: buses,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges
+        )
         return (result.canExit, result.blockerBus)
     }
 
@@ -482,7 +509,13 @@ public final class GameViewModel: ObservableObject {
 
         // Underground deck check: underground buses cannot be dispatched (even in VIP mode) until uncovered!
         if targetBus.layer > 0 {
-            let inspection = makeOccupancyIndex().inspectExitRay(for: targetBus, buses: buses, barriers: barriers)
+            let inspection = makeOccupancyIndex().inspectExitRay(
+                for: targetBus,
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            )
             showBanner("Underground bus — clear surface buses above first!")
             triggerBlockedFeedback(busID: targetBus.id, blockerID: inspection.blockerBus?.id)
             return false
@@ -504,13 +537,40 @@ public final class GameViewModel: ObservableObject {
                 return false
             }
 
+            if let req = targetBus.requiredUnlockColor ?? partnerBus.requiredUnlockColor {
+                showBanner("🔑 Depart a full \(req.displayName) bus to unlock this coach!")
+                flashBlockedLinkedGroup(groupID)
+                triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                return false
+            }
+
             let pairIDs: Set<UUID> = [targetBus.id, partnerBus.id]
             let occupancy = makeOccupancyIndex()
-            let targetInspection = occupancy.inspectExitRay(for: targetBus, buses: buses, barriers: barriers, ignoringBusIDs: pairIDs)
-            let partnerInspection = occupancy.inspectExitRay(for: partnerBus, buses: buses, barriers: barriers, ignoringBusIDs: pairIDs)
+            let targetInspection = occupancy.inspectExitRay(
+                for: targetBus,
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges,
+                ignoringBusIDs: pairIDs
+            )
+            let partnerInspection = occupancy.inspectExitRay(
+                for: partnerBus,
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges,
+                ignoringBusIDs: pairIDs
+            )
             if !targetInspection.canExit || !partnerInspection.canExit {
                 if let barrier = targetInspection.blockingBarrier ?? partnerInspection.blockingBarrier {
                     flashBlockedBarrier(barrier.id)
+                }
+                if let gate = targetInspection.blockingPhaseGate ?? partnerInspection.blockingPhaseGate {
+                    flashBlockedPhaseGate(gate.id)
+                }
+                if let bridge = targetInspection.blockingPressureBridge ?? partnerInspection.blockingPressureBridge {
+                    flashBlockedPressureBridge(bridge.id)
                 }
                 flashBlockedLinkedGroup(groupID)
                 showBanner("Clear BOTH exit paths for Tandem Pair!")
@@ -547,11 +607,35 @@ public final class GameViewModel: ObservableObject {
                 return false
             }
 
-            let inspection = makeOccupancyIndex().inspectExitRay(for: targetBus, buses: buses, barriers: barriers)
+            if let req = targetBus.requiredUnlockColor {
+                showBanner("🔑 Depart a full \(req.displayName) bus to unlock this coach!")
+                triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                return false
+            }
+
+            let inspection = makeOccupancyIndex().inspectExitRay(
+                for: targetBus,
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            )
             if !inspection.canExit {
                 if let barrier = inspection.blockingBarrier {
                     flashBlockedBarrier(barrier.id)
                     showBanner("Depart a full \(barrier.color.displayName) bus to open gate!")
+                    triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                    return false
+                }
+                if let gate = inspection.blockingPhaseGate {
+                    flashBlockedPhaseGate(gate.id)
+                    showBanner("Phase Gate is RED — dispatch another bus first to flip it GREEN!")
+                    triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
+                    return false
+                }
+                if let bridge = inspection.blockingPressureBridge {
+                    flashBlockedPressureBridge(bridge.id)
+                    showBanner("Bridge retracted — keep a bus on its pressure plate first (or use VIP / Tow Back)!")
                     triggerBlockedFeedback(busID: targetBus.id, blockerID: nil)
                     return false
                 }
@@ -613,18 +697,33 @@ public final class GameViewModel: ObservableObject {
         dispatchedSnapshots.reserveCapacity(dispatches.count)
         var brokenGroupIDs: Set<UUID> = []
 
+        let hasChameleonDispatch = dispatches.contains { buses[$0.busIdx].isChameleon }
+        let orderIndexByID = hasChameleonDispatch
+            ? Dictionary(uniqueKeysWithValues: solutionOrder.enumerated().map { ($1, $0) })
+            : [:]
+
         for item in dispatches {
-            let preBus = buses[item.busIdx]
-            if let groupID = preBus.linkedGroupID {
+            if let groupID = buses[item.busIdx].linkedGroupID {
                 brokenGroupIDs.insert(groupID)
+            }
+            if buses[item.busIdx].isChameleon {
+                LotGameplayRules.lockChameleonOnDispatch(
+                    busIndex: item.busIdx,
+                    buses: &buses,
+                    circlePassengers: &circlePassengers,
+                    queues: &queues,
+                    orderIndexByID: orderIndexByID
+                )
             }
             buses[item.busIdx].linkedGroupID = nil
             buses[item.busIdx].isMystery = false
             buses[item.busIdx].lockRemaining = 0
+            buses[item.busIdx].requiredUnlockColor = nil
             buses[item.busIdx].moveDeadline = nil
-            holdingBays[item.bayIndex] = preBus.id
+            let dispatchedBus = buses[item.busIdx]
+            holdingBays[item.bayIndex] = dispatchedBus.id
             buses[item.busIdx].state = animationsEnabled ? .drivingToBay(bayIndex: item.bayIndex) : .inBay(bayIndex: item.bayIndex)
-            dispatchedSnapshots.append((preBus, item.bayIndex, item.isVIP, item.tickVIPRider))
+            dispatchedSnapshots.append((dispatchedBus, item.bayIndex, item.isVIP, item.tickVIPRider))
         }
 
         // If airlifting (or dispatching an orphaned) linked bus, break the link across the pair after snapshotting for Undo
@@ -640,6 +739,8 @@ public final class GameViewModel: ObservableObject {
         let expiredID = isZenMode ? nil : decrementMoveDeadlinesInLot()
         promoteUncoveredUndergroundBuses()
         spawnReadyTunnelBuses()
+        togglePhaseGates()
+        advanceChameleonBuses()
         advanceMovingRunways()
         revealEligibleMysteryBuses(vacatedCells: vacatedCells)
         if animationsEnabled {
@@ -745,7 +846,72 @@ public final class GameViewModel: ObservableObject {
         showBanner("Moving Runway — buses on this track shift 1 tile after every move!")
     }
 
+    /// Explains how an Alternating Phase Gate works when tapped directly.
+    public func tapPhaseGate(_ gateID: UUID) {
+        guard status == .playing,
+              let gate = phaseGates.first(where: { $0.id == gateID }) else {
+            return
+        }
+        if !gate.isOpen {
+            flashBlockedPhaseGate(gate.id)
+            showBanner("Phase Gate is RED — dispatch any other bus to flip it GREEN!")
+        } else {
+            if animationsEnabled {
+                TactileFeedbackEngine.shared.playBusTap()
+            }
+            showBanner("Phase Gate is GREEN — passable now, flips RED after your next move!")
+        }
+    }
+
+    /// Explains how a Pressure-Plate Bridge works when tapped directly.
+    public func tapPressureBridge(_ bridgeID: UUID) {
+        guard status == .playing,
+              let bridge = pressureBridges.first(where: { $0.id == bridgeID }) else {
+            return
+        }
+        if isPressureBridgeOpen(bridge) {
+            if animationsEnabled {
+                TactileFeedbackEngine.shared.playBusTap()
+            }
+            showBanner("\(bridge.color.displayName) Bridge is OPEN while a bus rests on its linked plate!")
+        } else {
+            flashBlockedPressureBridge(bridge.id)
+            showBanner("\(bridge.color.displayName) Bridge retracted — dispatch buses crossing it BEFORE clearing its plate!")
+        }
+    }
+
+    /// Explains the active Level 50+ Rotating Mutator when the player taps the mutator chip.
+    public func tapMutatorBadge() {
+        guard status == .playing, let mutator = levelConfig.levelMutator else { return }
+        if animationsEnabled {
+            TactileFeedbackEngine.shared.playBusTap()
+        }
+        showBanner("⚡ \(mutator.title) — \(mutator.summary)")
+    }
+
     // MARK: - Lot State Helpers
+
+    func togglePhaseGates() {
+        guard !phaseGates.isEmpty else { return }
+        if animationsEnabled {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                LotGameplayRules.togglePhaseGates(&phaseGates)
+            }
+        } else {
+            LotGameplayRules.togglePhaseGates(&phaseGates)
+        }
+    }
+
+    func advanceChameleonBuses() {
+        guard buses.contains(where: { $0.state == .inLot && $0.isChameleon }) else { return }
+        if animationsEnabled {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                LotGameplayRules.advanceChameleonBuses(&buses)
+            }
+        } else {
+            LotGameplayRules.advanceChameleonBuses(&buses)
+        }
+    }
 
     func advanceMovingRunways() {
         guard !runways.isEmpty else { return }
@@ -756,7 +922,9 @@ public final class GameViewModel: ObservableObject {
                     buses: &buses,
                     obstacles: obstacles,
                     tunnels: tunnels,
-                    barriers: barriers
+                    barriers: barriers,
+                    phaseGates: phaseGates,
+                    pressureBridges: pressureBridges
                 )
             }
         } else {
@@ -765,7 +933,9 @@ public final class GameViewModel: ObservableObject {
                 buses: &buses,
                 obstacles: obstacles,
                 tunnels: tunnels,
-                barriers: barriers
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
             )
         }
     }
@@ -804,7 +974,13 @@ public final class GameViewModel: ObservableObject {
             let isAdjacentToVacated = buses[idx].cells.contains { busCell in
                 vacatedCells.contains { busCell.isOrthogonallyAdjacent(to: $0) }
             }
-            let hasOpenExit = occupancy.inspectExitRay(for: buses[idx], buses: buses, barriers: barriers).canExit
+            let hasOpenExit = occupancy.inspectExitRay(
+                for: buses[idx],
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            ).canExit
             if isAdjacentToVacated || hasOpenExit {
                 buses[idx].isMystery = false
             }

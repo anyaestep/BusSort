@@ -46,6 +46,8 @@ extension GameViewModel {
                     tunnels: tunnels,
                     barriers: barriers,
                     runways: runways,
+                    phaseGates: phaseGates,
+                    pressureBridges: pressureBridges,
                     turboBayIndex: turboBayIndex,
                     turboBayColor: turboBayColor,
                     holdingBays: normalizedBays,
@@ -103,6 +105,8 @@ extension GameViewModel {
         self.obstacles = active.obstacles ?? []
         self.barriers = active.barriers ?? []
         self.runways = active.runways ?? []
+        self.phaseGates = active.phaseGates ?? []
+        self.pressureBridges = active.pressureBridges ?? []
         self.holdingBays = restoredBays
         self.tunnels = restoredTunnels
 

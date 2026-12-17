@@ -330,6 +330,7 @@ private struct BayProgressFooterPill: View {
                             .fill(sec.primaryColor)
                             .overlay(Circle().strokeBorder(sec.deepShadowColor.opacity(0.45), lineWidth: 0.5))
                             .frame(width: 5.5, height: 5.5)
+                            .opacity(bus.isRearCabinLocked ? 0.42 : 1.0)
                     }
                 }
                 Text(labelText)
@@ -518,6 +519,7 @@ private struct CurbsideLoadingBayView: View {
                         secondaryCapacity: bus.secondaryCapacity,
                         isWildcard: bus.isWildcard,
                         hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor,
+                        isRearCabinLocked: bus.isRearCabinLocked,
                         style: busVisualStyle
                     )
                     .rotationEffect(.degrees(angleDegrees))

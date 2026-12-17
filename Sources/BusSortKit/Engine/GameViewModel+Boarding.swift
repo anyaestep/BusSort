@@ -228,10 +228,9 @@ extension GameViewModel {
         let bayIndices = dockedBusIndices
         guard !bayIndices.isEmpty else { return nil }
 
-        // Default (Option A): 100% of the revolving circle always boards!
-        // Special Boss Levels (L25, 30, 35, 40, 45...): only the visually highlighted 6-row bottom Gate boards!
+        // Progressive Shrinking Boarding Arc (L1-49: full 28-row circle; L50+: 16 -> 12 -> 9; Boss L25+ lvl%5==0: 6-row Gate).
         let candidateOffsets: [Int]
-        if levelConfig.hasStrictBoardingGate {
+        if levelConfig.hasRestrictedBoardingArc {
             let orderedOffsets = circlePassengers.indices.sorted { a, b in
                 (circlePassengers[a].circleSlot ?? Int.max) < (circlePassengers[b].circleSlot ?? Int.max)
             }
@@ -254,7 +253,7 @@ extension GameViewModel {
 
             if let bestIdx = bestBusIdx, case .inBay(let bayIdx) = buses[bestIdx].state {
                 circlePassengers.remove(at: offset)
-                if levelConfig.hasStrictBoardingGate {
+                if levelConfig.hasRestrictedBoardingArc {
                     LotGameplayRules.compactCircleSlots(&circlePassengers)
                 }
 
@@ -338,7 +337,7 @@ extension GameViewModel {
         return departedNow
     }
 
-    /// Opens all closed Color-Keyed Barriers matching `bus.color` (or `bus.secondaryColor`) when a bus departs.
+    /// Opens all closed Color-Keyed Barriers and unlocks Color-Locked buses matching `bus.color` (or `bus.secondaryColor`) when a bus departs.
     private func openBarriersMatching(bus: Bus) {
         let secColor = bus.secondaryColor
         var firstOpenedColor: PassengerColor?
@@ -351,8 +350,22 @@ extension GameViewModel {
                 }
             }
         }
-        if let firstColor = firstOpenedColor {
+        var departedColors: Set<PassengerColor> = [bus.color]
+        if let secColor {
+            departedColors.insert(secColor)
+        }
+        let unlockedLockColors = LotGameplayRules.unlockColorLockedBuses(
+            departedColors: departedColors,
+            buses: &buses
+        )
+        if let firstColor = firstOpenedColor, let unlockedColor = unlockedLockColors.first {
+            showBanner("🔑 \(firstColor.displayName) Gate & \(unlockedColor.displayName)-Locked Coach Opened!")
+            revealEligibleMysteryBuses(vacatedCells: [])
+        } else if let firstColor = firstOpenedColor {
             showBanner("🔑 \(firstColor.displayName) Gate Opened!")
+            revealEligibleMysteryBuses(vacatedCells: [])
+        } else if let unlockedColor = unlockedLockColors.first {
+            showBanner("🔓 \(unlockedColor.displayName)-Locked Coach Unlocked!")
             revealEligibleMysteryBuses(vacatedCells: [])
         }
     }
@@ -404,11 +417,18 @@ extension GameViewModel {
                 if animationsEnabled {
                     TactileFeedbackEngine.shared.playLevelLose()
                 }
-                let reasonMsg = !circlePassengers.isEmpty
-                    ? (levelConfig.hasStrictBoardingGate
-                       ? "All regular holding bays are full and none match the glowing Boarding Gate!"
-                       : "All regular holding bays are full and none match the passengers in the circle!")
-                    : "All regular holding bays are full and none match the active queue!"
+                let reasonMsg: String
+                if !circlePassengers.isEmpty {
+                    if levelConfig.hasStrictBoardingGate {
+                        reasonMsg = "All regular holding bays are full and none match the glowing Boarding Gate!"
+                    } else if levelConfig.hasRestrictedBoardingArc {
+                        reasonMsg = "All regular holding bays are full and none match the \(levelConfig.boardingGateWindow)-row Boarding Arc!"
+                    } else {
+                        reasonMsg = "All regular holding bays are full and none match the passengers in the circle!"
+                    }
+                } else {
+                    reasonMsg = "All regular holding bays are full and none match the active queue!"
+                }
                 status = .lost(reason: .holdingBaysFull, message: reasonMsg)
             }
         }
@@ -495,7 +515,7 @@ extension GameViewModel {
 
         if !circlePassengers.isEmpty {
             let sortedCircle = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
-            let reachable = levelConfig.hasStrictBoardingGate
+            let reachable = levelConfig.hasRestrictedBoardingArc
                 ? Array(sortedCircle.prefix(levelConfig.boardingGateWindow))
                 : sortedCircle
             for p in reachable { appendUniquePassenger(p.color) }

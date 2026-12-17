@@ -95,6 +95,9 @@ struct ParkingLotBusView: View {
                 moveDeadline: bus.moveDeadline,
                 isWildcard: bus.isWildcard,
                 hasAdoptedWildcardColor: bus.hasAdoptedWildcardColor,
+                isRearCabinLocked: bus.isRearCabinLocked,
+                chameleonAlternateColor: bus.chameleonAlternateColor,
+                requiredUnlockColor: bus.requiredUnlockColor,
                 uprightCounterRotation: -bus.direction.rotationAngle,
                 style: activeStyle
             )
@@ -165,6 +168,7 @@ struct ParkingLotBusView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.76), value: bus.layer)
         .animation(.spring(response: 0.28, dampingFraction: 0.74), value: isRecentlySurfaced)
         .animation(.spring(response: 0.22, dampingFraction: 0.84), value: bus.cells)
+        .animation(.easeInOut(duration: 0.22), value: bus.color)
         .onTapGesture(perform: onTap)
     }
 }
@@ -781,5 +785,172 @@ struct MovingRunwayTrackView: View {
             if cell.col > maxC { maxC = cell.col }
         }
         return (minR, maxR, minC, maxC)
+    }
+}
+
+/// Alternating Phase Gate tile (Levels 32+ & Phase Crossroads):
+/// Toggles between GREEN (recessed pass-through deck rails) and RED (solid clay stop barricade) after every valid bus dispatch.
+struct PhaseGateTileView: View {
+    let gate: PhaseGate
+    let tileSize: CGFloat
+    let isBlocked: Bool
+
+    var body: some View {
+        let corner = tileSize * 0.28
+        let openGreen = Color(red: 0.16, green: 0.76, blue: 0.44)
+        let closedRed = Color(red: 0.90, green: 0.24, blue: 0.28)
+        let tone = gate.isOpen ? openGreen : closedRed
+
+        ZStack {
+            if gate.isOpen {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(openGreen.opacity(0.16))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(openGreen.opacity(0.85), style: StrokeStyle(lineWidth: 1.4, dash: [3.2, 2.2]))
+                    )
+
+                Circle()
+                    .fill(openGreen)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0))
+                    .frame(width: max(6.5, tileSize * 0.38), height: max(6.5, tileSize * 0.38))
+                    .shadow(color: openGreen.opacity(0.45), radius: 2.0)
+            } else {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(Color(red: 0.62, green: 0.14, blue: 0.18).opacity(0.76))
+                    .offset(y: 1.8)
+
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.44, blue: 0.44), closedRed],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.35)
+                    )
+                    .shadow(
+                        color: closedRed.opacity(isBlocked ? 0.62 : 0.34),
+                        radius: isBlocked ? 5.0 : 2.6,
+                        y: 1.2
+                    )
+
+                Image(systemName: "xmark")
+                    .font(.system(size: max(7.0, tileSize * 0.42), weight: .black))
+                    .foregroundStyle(.white)
+                    .shadow(color: Color.black.opacity(0.32), radius: 1.0, y: 0.5)
+            }
+
+            if isBlocked {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(Color.white, lineWidth: 2.0)
+            }
+        }
+        .frame(width: tileSize, height: tileSize)
+        .scaleEffect(isBlocked ? 1.14 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.66), value: gate.isOpen)
+        .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
+        .accessibilityLabel(gate.isOpen ? "Open Phase Gate" : "Closed Phase Gate")
+        .foregroundStyle(tone)
+    }
+}
+
+/// Floor-mounted pressure switch plate seated beneath a holding bus (Levels 38+ & Bridge Lockdown).
+/// Uses a bright color-coded perimeter frame protruding slightly past bus edges so links stay unmistakable.
+struct PressurePlateTileView: View {
+    let bridge: PressureBridge
+    let tileSize: CGFloat
+    let isPressed: Bool
+
+    var body: some View {
+        let corner = tileSize * 0.26
+        let tint = bridge.color.primaryColor
+
+        ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(tint.opacity(isPressed ? 0.28 : 0.14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(tint.opacity(isPressed ? 0.98 : 0.78), lineWidth: isPressed ? 2.2 : 1.5)
+                )
+                .shadow(color: isPressed ? tint.opacity(0.40) : .clear, radius: 3.0)
+
+            RoundedRectangle(cornerRadius: max(2.0, corner * 0.55), style: .continuous)
+                .fill(Theme.road.opacity(isPressed ? 0.42 : 0.28))
+                .overlay(
+                    Image(systemName: "arrow.down.to.line.compact")
+                        .font(.system(size: max(6.5, tileSize * 0.34), weight: .black))
+                        .foregroundStyle(isPressed ? Color.white : tint)
+                )
+                .padding(max(2.5, tileSize * 0.18))
+        }
+        .frame(width: tileSize, height: tileSize)
+        .animation(.easeInOut(duration: 0.20), value: isPressed)
+    }
+}
+
+/// Drawbridge lane tile linked to `PressurePlateTileView` (Levels 38+ & Bridge Lockdown):
+/// Solid color-railed deck planks when held open; recessed dark hazard chasm when retracted.
+struct PressureBridgeTileView: View {
+    let bridge: PressureBridge
+    let tileSize: CGFloat
+    let isOpen: Bool
+    let isBlocked: Bool
+
+    var body: some View {
+        let corner = tileSize * 0.26
+        let tint = bridge.color.primaryColor
+
+        ZStack {
+            if isOpen {
+                // Extended sturdy bridge deck with color-matched side rails
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.92, green: 0.94, blue: 0.97), Color(red: 0.79, green: 0.83, blue: 0.89)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        VStack(spacing: max(2.0, tileSize * 0.14)) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Capsule()
+                                    .fill(Theme.inkFaint.opacity(0.32))
+                                    .frame(width: tileSize * 0.58, height: 1.4)
+                            }
+                        }
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(tint, lineWidth: 1.8)
+                    )
+            } else {
+                // Retracted chasm gap — impassable until a bus holds the linked plate
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(Color(red: 0.18, green: 0.21, blue: 0.28).opacity(0.86))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(tint, style: StrokeStyle(lineWidth: 1.8, dash: [3.2, 2.2]))
+                    )
+                    .shadow(color: tint.opacity(isBlocked ? 0.60 : 0.28), radius: isBlocked ? 5.0 : 2.5, y: 1.0)
+
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: max(7.0, tileSize * 0.40), weight: .black))
+                    .foregroundStyle(tint)
+            }
+
+            if isBlocked {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(Color.white, lineWidth: 2.0)
+            }
+        }
+        .frame(width: tileSize, height: tileSize)
+        .scaleEffect(isBlocked ? 1.14 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.68), value: isOpen)
+        .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
     }
 }

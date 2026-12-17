@@ -34,7 +34,9 @@ public struct ParkingLotGridView: View {
                     extraCoords: viewModel.obstacles
                         + viewModel.tunnels.map(\.coord)
                         + viewModel.barriers.map(\.coord)
-                        + viewModel.runways.flatMap(\.cells),
+                        + viewModel.runways.flatMap(\.cells)
+                        + viewModel.phaseGates.map(\.coord)
+                        + viewModel.pressureBridges.flatMap { [$0.plateCoord, $0.bridgeCoord] },
                     rows: rows,
                     cols: cols,
                     cellSize: cellSize,
@@ -43,7 +45,7 @@ public struct ParkingLotGridView: View {
                 )
                 .frame(width: gridWidth, height: gridHeight)
 
-                // 2. Layered Parking Lot: Underground Deck -> Curbs/Barriers/Tunnels -> Surface Buses -> Linked Tandem Bridges
+                // 2. Layered Parking Lot: Underground Deck -> Curbs/Barriers/Gates/Bridges/Tunnels -> Surface Buses -> Linked Tandem Bridges
                 lotContentsLayer(cellSize: cellSize, gridWidth: gridWidth, gridHeight: gridHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,6 +82,57 @@ public struct ParkingLotGridView: View {
                     }
                 )
                 .zIndex(0.10)
+            }
+
+            // Layer 0.6: Pressure-Plate Bridges (plates sit flush beneath holding buses; retracted bridges rise to layer 0.85)
+            ForEach(viewModel.pressureBridges) { bridge in
+                let isOpen = viewModel.isPressureBridgeOpen(bridge)
+                let px = (CGFloat(bridge.plateCoord.col) + 0.5) * cellSize
+                let py = (CGFloat(bridge.plateCoord.row) + 0.5) * cellSize
+                let bx = (CGFloat(bridge.bridgeCoord.col) + 0.5) * cellSize
+                let by = (CGFloat(bridge.bridgeCoord.row) + 0.5) * cellSize
+
+                PressurePlateTileView(
+                    bridge: bridge,
+                    tileSize: max(14, cellSize - 1.0),
+                    isPressed: isOpen
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.tapPressureBridge(bridge.id)
+                }
+                .position(x: px, y: py)
+                .zIndex(0.15)
+
+                PressureBridgeTileView(
+                    bridge: bridge,
+                    tileSize: max(13, cellSize - 1.6),
+                    isOpen: isOpen,
+                    isBlocked: viewModel.blockedPressureBridgeID == bridge.id
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.tapPressureBridge(bridge.id)
+                }
+                .position(x: bx, y: by)
+                .zIndex(isOpen ? 0.16 : (0.85 + Double(bridge.bridgeCoord.row) * 0.01))
+            }
+
+            // Layer 0.7 / 2d: Alternating Phase Gates (Levels 32+)
+            ForEach(viewModel.phaseGates) { gate in
+                let gx = (CGFloat(gate.coord.col) + 0.5) * cellSize
+                let gy = (CGFloat(gate.coord.row) + 0.5) * cellSize
+                PhaseGateTileView(
+                    gate: gate,
+                    tileSize: max(13, cellSize - 1.8),
+                    isBlocked: viewModel.blockedPhaseGateID == gate.id
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.tapPhaseGate(gate.id)
+                }
+                .position(x: gx, y: gy)
+                .zIndex(gate.isOpen ? 0.17 : (0.85 + Double(gate.coord.row) * 0.01))
             }
 
             // Layer 1a: Recessed lavender-limestone bay wells under Underground buses (`bus.layer > 0`)

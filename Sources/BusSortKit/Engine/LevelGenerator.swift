@@ -109,6 +109,14 @@ public enum LevelGenerator {
             rng: &rng
         )
 
+        // 2b+. Assign Chameleon Flip Buses (L45+ & chameleonFleet) initialized to exact moveIndex % 2 parity
+        assignChameleonBuses(
+            config: baseConfig,
+            buses: &placedBuses,
+            solutionOrder: solutionOrder,
+            rng: &rng
+        )
+
         // 2c. Place Color-Keyed Barriers (L22+) on empty cells blocking mid/late buses, keyed to earlier surface buses
         let barriers = placeColorBarriers(
             config: baseConfig,
@@ -119,13 +127,38 @@ public enum LevelGenerator {
             rng: &rng
         )
 
-        // 2d. Place Moving Runways (L20+) on active 1-cell strips, verified peelable with turn-based shifts
+        // 2c+. Place Alternating Phase Gates (L32+ & phaseCrossroads) on parity-safe exit rays
+        let phaseGates = placePhaseGates(
+            config: baseConfig,
+            buses: placedBuses,
+            obstacleSet: obstacleSet,
+            tunnels: tunnels,
+            barriers: barriers,
+            solutionOrder: solutionOrder,
+            rng: &rng
+        )
+
+        // 2c++. Place Pressure-Plate Bridges (L38+ & bridgeLockdown) held open by strictly later surface buses
+        let pressureBridges = placePressureBridges(
+            config: baseConfig,
+            buses: placedBuses,
+            obstacleSet: obstacleSet,
+            tunnels: tunnels,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            solutionOrder: solutionOrder,
+            rng: &rng
+        )
+
+        // 2d. Place Moving Runways (L20+) on active 1-cell strips, avoiding gates/bridges and verified peelable
         let runways = placeMovingRunways(
             config: baseConfig,
             buses: placedBuses,
             obstacleSet: obstacleSet,
             tunnels: tunnels,
             barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges,
             solutionOrder: solutionOrder,
             rng: &rng
         )
@@ -142,6 +175,9 @@ public enum LevelGenerator {
         if levelNumber < 2 || baseConfig.hasStrictBoardingGate || regularBays <= 2 {
             desiredDefer = 0
             desiredWave = 6
+        } else if baseConfig.hasRestrictedBoardingArc {
+            desiredDefer = min(1, max(0, regularBays - 2))
+            desiredWave = 8
         } else if levelNumber >= 12 {
             desiredDefer = min(2, max(0, regularBays - 2))
             desiredWave = 10
@@ -159,49 +195,18 @@ public enum LevelGenerator {
                 ? max(1, min(2, regularBays - 1))
                 : min(regularBays, max(2, baseConfig.queueShuffleWindow + 1)))
 
-        let streamProfiles: [(deferCount: Int, waveSize: Int, windowSize: Int, shuffleChunks: Bool)] = [
-            (desiredDefer, desiredWave, desiredWindow, levelNumber > 1),
-            (baseConfig.hasStrictBoardingGate ? 0 : min(1, max(0, regularBays - 2)), 6, max(1, min(2, regularBays - 1)), true),
-            (0, 6, max(1, min(2, regularBays - 1)), true),
-            (0, 4, 1, false)
+        let streamProfiles: [(deferCount: Int, waveSize: Int, windowSize: Int, shuffleChunks: Bool, deferSplitSecondary: Bool)] = [
+            (desiredDefer, desiredWave, desiredWindow, levelNumber > 1, true),
+            (baseConfig.hasStrictBoardingGate ? 0 : min(1, max(0, regularBays - 2)), 6, max(1, min(2, regularBays - 1)), true, true),
+            (0, 6, max(1, min(2, regularBays - 1)), true, false),
+            (0, 4, 1, false, false)
         ]
 
-        var verifiedLevel: GeneratedLevel?
-        for (attemptIdx, profile) in streamProfiles.enumerated() {
-            var streamRng = SeededRandomGenerator(seed: seed &+ UInt64(attemptIdx &* 7919))
-            let generatedStreams = buildCircleAndSideQueues(
-                buses: allBusesIncludingTunnels,
-                solutionOrder: solutionOrder,
-                levelNumber: levelNumber,
-                deferCount: profile.deferCount,
-                waveSize: profile.waveSize,
-                windowSize: profile.windowSize,
-                shuffleChunks: profile.shuffleChunks,
-                rng: &streamRng
-            )
-            let candidate = GeneratedLevel(
-                config: baseConfig,
-                buses: placedBuses,
-                obstacles: obstacles,
-                tunnels: tunnels,
-                barriers: barriers,
-                runways: runways,
-                circlePassengers: generatedStreams.circlePassengers,
-                queues: generatedStreams.queues,
-                solutionOrder: solutionOrder
-            )
-            if verifySolvableWithoutBoosters(candidate) {
-                verifiedLevel = candidate
-                break
-            }
-        }
-
-        if let verifiedLevel {
-            return verifiedLevel
-        }
-
-        // If any runway interacted with exact barrier/bay timing, retry cleanly without runways
-        if !runways.isEmpty {
+        func findVerifiedLevel(
+            runways trialRunways: [MovingRunway],
+            phaseGates trialGates: [PhaseGate],
+            pressureBridges trialBridges: [PressureBridge]
+        ) -> GeneratedLevel? {
             for (attemptIdx, profile) in streamProfiles.enumerated() {
                 var streamRng = SeededRandomGenerator(seed: seed &+ UInt64(attemptIdx &* 7919))
                 let generatedStreams = buildCircleAndSideQueues(
@@ -212,6 +217,7 @@ public enum LevelGenerator {
                     waveSize: profile.waveSize,
                     windowSize: profile.windowSize,
                     shuffleChunks: profile.shuffleChunks,
+                    deferSplitSecondary: profile.deferSplitSecondary,
                     rng: &streamRng
                 )
                 let candidate = GeneratedLevel(
@@ -220,7 +226,9 @@ public enum LevelGenerator {
                     obstacles: obstacles,
                     tunnels: tunnels,
                     barriers: barriers,
-                    runways: [],
+                    runways: trialRunways,
+                    phaseGates: trialGates,
+                    pressureBridges: trialBridges,
                     circlePassengers: generatedStreams.circlePassengers,
                     queues: generatedStreams.queues,
                     solutionOrder: solutionOrder
@@ -229,6 +237,19 @@ public enum LevelGenerator {
                     return candidate
                 }
             }
+            return nil
+        }
+
+        if let verified = findVerifiedLevel(runways: runways, phaseGates: phaseGates, pressureBridges: pressureBridges) {
+            return verified
+        }
+        if !runways.isEmpty,
+           let verified = findVerifiedLevel(runways: [], phaseGates: phaseGates, pressureBridges: pressureBridges) {
+            return verified
+        }
+        if !phaseGates.isEmpty || !pressureBridges.isEmpty,
+           let verified = findVerifiedLevel(runways: [], phaseGates: [], pressureBridges: []) {
+            return verified
         }
 
         // Guaranteed deterministic fallback (pure solutionOrder stream)
@@ -241,6 +262,7 @@ public enum LevelGenerator {
             waveSize: 4,
             windowSize: 1,
             shuffleChunks: false,
+            deferSplitSecondary: false,
             rng: &fallbackRng
         )
         return GeneratedLevel(
@@ -250,6 +272,8 @@ public enum LevelGenerator {
             tunnels: tunnels,
             barriers: barriers,
             runways: [],
+            phaseGates: [],
+            pressureBridges: [],
             circlePassengers: fallbackStreams.circlePassengers,
             queues: fallbackStreams.queues,
             solutionOrder: solutionOrder

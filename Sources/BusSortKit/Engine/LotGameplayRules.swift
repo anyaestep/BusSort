@@ -70,13 +70,24 @@ struct FlatLotGrid {
     }
 }
 
-/// Reusable flat spatial index for runtime exit-path and barrier inspection across multiple buses.
+/// Structured result of inspecting a bus's exit ray across the lot occupancy index.
+struct ExitRayInspection {
+    let canExit: Bool
+    let blockerBus: Bus?
+    let blockingBarrier: ColorBarrier?
+    let blockingPhaseGate: PhaseGate?
+    let blockingPressureBridge: PressureBridge?
+}
+
+/// Reusable flat spatial index for runtime exit-path and barrier/gate/bridge inspection across multiple buses.
 struct LotOccupancyIndex {
     let rows: Int
     let cols: Int
     private var busByCell: [Int]
     private var isSolidCell: [Bool]
     private var closedBarrierByCell: [Int]
+    private var closedPhaseGateByCell: [Int]
+    private var retractedBridgeByCell: [Int]
 
     init(
         rows: Int,
@@ -84,7 +95,9 @@ struct LotOccupancyIndex {
         buses: [Bus],
         obstacles: [GridCoord],
         tunnels: [GarageTunnel],
-        barriers: [ColorBarrier]
+        barriers: [ColorBarrier],
+        phaseGates: [PhaseGate] = [],
+        pressureBridges: [PressureBridge] = []
     ) {
         let count = rows * cols
         self.rows = rows
@@ -92,6 +105,8 @@ struct LotOccupancyIndex {
         self.busByCell = Array(repeating: -1, count: count)
         self.isSolidCell = Array(repeating: false, count: count)
         self.closedBarrierByCell = Array(repeating: -1, count: count)
+        self.closedPhaseGateByCell = Array(repeating: -1, count: count)
+        self.retractedBridgeByCell = Array(repeating: -1, count: count)
 
         for (busIdx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
             for cell in bus.cells where cell.row >= 0 && cell.row < rows && cell.col >= 0 && cell.col < cols {
@@ -113,16 +128,37 @@ struct LotOccupancyIndex {
                 closedBarrierByCell[c.row * cols + c.col] = bIdx
             }
         }
+        for (gIdx, gate) in phaseGates.enumerated() where !gate.isOpen {
+            let c = gate.coord
+            if c.row >= 0 && c.row < rows && c.col >= 0 && c.col < cols {
+                closedPhaseGateByCell[c.row * cols + c.col] = gIdx
+            }
+        }
+        for (pIdx, bridge) in pressureBridges.enumerated() {
+            let p = bridge.plateCoord
+            let plateHeld = (p.row >= 0 && p.row < rows && p.col >= 0 && p.col < cols)
+                && busByCell[p.row * cols + p.col] >= 0
+            if !plateHeld {
+                let b = bridge.bridgeCoord
+                if b.row >= 0 && b.row < rows && b.col >= 0 && b.col < cols {
+                    retractedBridgeByCell[b.row * cols + b.col] = pIdx
+                }
+            }
+        }
     }
 
-    /// Inspects `bus`'s exit lane in one pass, returning whether it can exit, the first blocking bus, or the first closed barrier.
+    /// Inspects `bus`'s exit lane in one pass, returning whether it can exit and the first blocking entity.
     func inspectExitRay(
         for bus: Bus,
         buses: [Bus],
         barriers: [ColorBarrier],
+        phaseGates: [PhaseGate] = [],
+        pressureBridges: [PressureBridge] = [],
         ignoringBusIDs: Set<UUID> = []
-    ) -> (canExit: Bool, blockerBus: Bus?, blockingBarrier: ColorBarrier?) {
-        guard bus.state == .inLot else { return (false, nil, nil) }
+    ) -> ExitRayInspection {
+        guard bus.state == .inLot else {
+            return ExitRayInspection(canExit: false, blockerBus: nil, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: nil)
+        }
 
         if bus.layer > 0 {
             for cell in bus.cells where cell.row >= 0 && cell.row < rows && cell.col >= 0 && cell.col < cols {
@@ -130,11 +166,11 @@ struct LotOccupancyIndex {
                 if ownerIdx >= 0 {
                     let owner = buses[ownerIdx]
                     if owner.id != bus.id {
-                        return (false, owner, nil)
+                        return ExitRayInspection(canExit: false, blockerBus: owner, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: nil)
                     }
                 }
             }
-            return (false, nil, nil)
+            return ExitRayInspection(canExit: false, blockerBus: nil, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: nil)
         }
 
         let head = bus.headCell
@@ -147,23 +183,31 @@ struct LotOccupancyIndex {
             let flatIdx = r * cols + c
             let barrierIdx = closedBarrierByCell[flatIdx]
             if barrierIdx >= 0 {
-                return (false, nil, barriers[barrierIdx])
+                return ExitRayInspection(canExit: false, blockerBus: nil, blockingBarrier: barriers[barrierIdx], blockingPhaseGate: nil, blockingPressureBridge: nil)
+            }
+            let gateIdx = closedPhaseGateByCell[flatIdx]
+            if gateIdx >= 0 && gateIdx < phaseGates.count {
+                return ExitRayInspection(canExit: false, blockerBus: nil, blockingBarrier: nil, blockingPhaseGate: phaseGates[gateIdx], blockingPressureBridge: nil)
+            }
+            let bridgeIdx = retractedBridgeByCell[flatIdx]
+            if bridgeIdx >= 0 && bridgeIdx < pressureBridges.count {
+                return ExitRayInspection(canExit: false, blockerBus: nil, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: pressureBridges[bridgeIdx])
             }
             if isSolidCell[flatIdx] {
-                return (false, nil, nil)
+                return ExitRayInspection(canExit: false, blockerBus: nil, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: nil)
             }
             let ownerIdx = busByCell[flatIdx]
             if ownerIdx >= 0 {
                 let owner = buses[ownerIdx]
                 if owner.id != bus.id && !ignoringBusIDs.contains(owner.id) {
-                    return (false, owner, nil)
+                    return ExitRayInspection(canExit: false, blockerBus: owner, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: nil)
                 }
             }
             r += dRow
             c += dCol
         }
 
-        return (true, nil, nil)
+        return ExitRayInspection(canExit: true, blockerBus: nil, blockingBarrier: nil, blockingPhaseGate: nil, blockingPressureBridge: nil)
     }
 }
 
@@ -259,7 +303,9 @@ enum LotGameplayRules {
         buses: inout [Bus],
         obstacles: [GridCoord],
         tunnels: [GarageTunnel],
-        barriers: [ColorBarrier]
+        barriers: [ColorBarrier],
+        phaseGates: [PhaseGate] = [],
+        pressureBridges: [PressureBridge] = []
     ) -> Set<UUID> {
         guard !runways.isEmpty else { return [] }
 
@@ -269,6 +315,12 @@ enum LotGameplayRules {
         }
         for barrier in barriers where !barrier.isOpen {
             staticBlocked.insert(barrier.coord)
+        }
+        for gate in phaseGates where !gate.isOpen {
+            staticBlocked.insert(gate.coord)
+        }
+        for bridge in pressureBridges where !isPressureBridgeOpen(bridge, buses: buses) {
+            staticBlocked.insert(bridge.bridgeCoord)
         }
 
         var surfaceOwnerByCell: [GridCoord: Int] = [:]
@@ -346,7 +398,140 @@ enum LotGameplayRules {
         return shiftedBusIDs
     }
 
-    /// Returns the currently reachable passenger colors respecting the active queue and Strict Boarding Gate window.
+    /// True when at least one surface `.inLot` bus currently occupies `bridge.plateCoord`, keeping `bridge.bridgeCoord` passable.
+    static func isPressureBridgeOpen(_ bridge: PressureBridge, buses: [Bus]) -> Bool {
+        buses.contains { bus in
+            bus.state == .inLot && bus.layer == 0 && bus.cells.contains(bridge.plateCoord)
+        }
+    }
+
+    /// Flips every Alternating Phase Gate between open and closed after a valid dispatch.
+    static func togglePhaseGates(_ phaseGates: inout [PhaseGate]) {
+        for idx in phaseGates.indices {
+            phaseGates[idx].isOpen.toggle()
+        }
+    }
+
+    /// Swaps `color` and `chameleonAlternateColor` on every `.inLot` Chameleon Flip Bus after a valid dispatch.
+    static func advanceChameleonBuses(_ buses: inout [Bus]) {
+        for idx in buses.indices where buses[idx].state == .inLot {
+            if let alt = buses[idx].chameleonAlternateColor {
+                let current = buses[idx].color
+                buses[idx].color = alt
+                buses[idx].chameleonAlternateColor = current
+            }
+        }
+    }
+
+    /// Rebalances global seat-to-passenger parity when a bus changes its effective color from `oldColor` to `newColor`
+    /// (shared by VIP Charter Wildcards and Chameleon Flip Buses locked onto their alternate phase).
+    static func rebalanceParityForColorChange(
+        busIndex idx: Int,
+        oldColor: PassengerColor,
+        newColor: PassengerColor,
+        buses: inout [Bus],
+        circlePassengers: inout [Passenger],
+        queues: inout [[Passenger]],
+        orderIndexByID: [UUID: Int]
+    ) {
+        guard newColor != oldColor else { return }
+
+        var bestSwapIdx: Int?
+        var bestOrderIdx = -2
+        let neededCap = buses[idx].capacity
+        for otherIdx in buses.indices where otherIdx != idx {
+            let other = buses[otherIdx]
+            guard other.state == .inLot,
+                  other.color == newColor,
+                  !other.isWildcard,
+                  !other.isChameleon,
+                  other.secondaryColor == nil,
+                  !other.color.isRare,
+                  other.capacity == neededCap,
+                  other.totalBoardedCount == 0 else {
+                continue
+            }
+            let orderVal = orderIndexByID[other.id] ?? -1
+            if bestSwapIdx == nil || orderVal > bestOrderIdx {
+                bestOrderIdx = orderVal
+                bestSwapIdx = otherIdx
+            }
+        }
+
+        if let swapIdx = bestSwapIdx {
+            buses[swapIdx].color = oldColor
+        } else {
+            // Preserve exact global seat-to-passenger parity by recoloring `capacity / 3` waiting
+            // `oldColor` passengers to `newColor` starting from the off-screen back of the queues.
+            var triadsRemaining = max(1, buses[idx].capacity / LevelConfig.groupBatchSize)
+            for qIdx in stride(from: queues.count - 1, through: 0, by: -1) where triadsRemaining > 0 {
+                for pIdx in stride(from: queues[qIdx].count - 1, through: 0, by: -1) where triadsRemaining > 0 {
+                    if queues[qIdx][pIdx].color == oldColor {
+                        queues[qIdx][pIdx].color = newColor
+                        triadsRemaining -= 1
+                    }
+                }
+            }
+            if triadsRemaining > 0 {
+                let descCircleIndices = circlePassengers.indices.sorted {
+                    (circlePassengers[$0].circleSlot ?? -1) > (circlePassengers[$1].circleSlot ?? -1)
+                }
+                for cIdx in descCircleIndices where triadsRemaining > 0 {
+                    if circlePassengers[cIdx].color == oldColor {
+                        circlePassengers[cIdx].color = newColor
+                        triadsRemaining -= 1
+                    }
+                }
+            }
+        }
+    }
+
+    /// Locks a dispatched Chameleon Flip Bus onto its currently active `color` and rebalances parity if needed.
+    static func lockChameleonOnDispatch(
+        busIndex idx: Int,
+        buses: inout [Bus],
+        circlePassengers: inout [Passenger],
+        queues: inout [[Passenger]],
+        orderIndexByID: [UUID: Int]
+    ) {
+        guard buses[idx].isChameleon else { return }
+        let lockedColor = buses[idx].color
+        let parityColor = buses[idx].chameleonParityColor ?? lockedColor
+        buses[idx].chameleonAlternateColor = nil
+        buses[idx].chameleonParityColor = lockedColor
+        if lockedColor != parityColor {
+            rebalanceParityForColorChange(
+                busIndex: idx,
+                oldColor: parityColor,
+                newColor: lockedColor,
+                buses: &buses,
+                circlePassengers: &circlePassengers,
+                queues: &queues,
+                orderIndexByID: orderIndexByID
+            )
+        }
+    }
+
+    /// Unlocks any `.inLot` Color-Locked buses whose `requiredUnlockColor` matches any color in `departedColors`.
+    @discardableResult
+    static func unlockColorLockedBuses(
+        departedColors: Set<PassengerColor>,
+        buses: inout [Bus]
+    ) -> [PassengerColor] {
+        guard !departedColors.isEmpty else { return [] }
+        var unlockedColors: [PassengerColor] = []
+        for idx in buses.indices where buses[idx].state == .inLot {
+            if let req = buses[idx].requiredUnlockColor, departedColors.contains(req) {
+                buses[idx].requiredUnlockColor = nil
+                if !unlockedColors.contains(req) {
+                    unlockedColors.append(req)
+                }
+            }
+        }
+        return unlockedColors
+    }
+
+    /// Returns the currently reachable passenger colors respecting the active queue and progressive boarding arc window.
     static func reachablePassengerColors(
         circlePassengers: [Passenger],
         queues: [[Passenger]],
@@ -354,7 +539,7 @@ enum LotGameplayRules {
         activeLineIndex: Int
     ) -> Set<PassengerColor> {
         if !circlePassengers.isEmpty {
-            if config.hasStrictBoardingGate {
+            if config.hasRestrictedBoardingArc {
                 let ordered = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
                 return Set(ordered.prefix(config.boardingGateWindow).map(\.color))
             }
@@ -426,7 +611,7 @@ enum LotGameplayRules {
             let targetColor: PassengerColor?
             if !circlePassengers.isEmpty {
                 let ordered = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
-                let reachable = config.hasStrictBoardingGate
+                let reachable = config.hasRestrictedBoardingArc
                     ? Array(ordered.prefix(config.boardingGateWindow))
                     : ordered
                 targetColor = reachable.first?.color ?? ordered.first?.color
@@ -436,54 +621,15 @@ enum LotGameplayRules {
 
             guard let adoptedColor = targetColor else { continue }
             let oldColor = buses[idx].color
-            if adoptedColor != oldColor {
-                var bestSwapIdx: Int?
-                var bestOrderIdx = -2
-                let neededCap = buses[idx].capacity
-                for otherIdx in buses.indices where otherIdx != idx {
-                    let other = buses[otherIdx]
-                    guard other.state == .inLot,
-                          other.color == adoptedColor,
-                          !other.isWildcard,
-                          other.secondaryColor == nil,
-                          other.capacity == neededCap,
-                          other.totalBoardedCount == 0 else {
-                        continue
-                    }
-                    let orderVal = orderIndexByID[other.id] ?? -1
-                    if bestSwapIdx == nil || orderVal > bestOrderIdx {
-                        bestOrderIdx = orderVal
-                        bestSwapIdx = otherIdx
-                    }
-                }
-
-                if let swapIdx = bestSwapIdx {
-                    buses[swapIdx].color = oldColor
-                } else {
-                    // Preserve exact global seat-to-passenger parity by recoloring `capacity / 3` waiting
-                    // `oldColor` passengers to `adoptedColor` starting from the off-screen back of the queues.
-                    var triadsRemaining = max(1, buses[idx].capacity / LevelConfig.groupBatchSize)
-                    for qIdx in stride(from: queues.count - 1, through: 0, by: -1) where triadsRemaining > 0 {
-                        for pIdx in stride(from: queues[qIdx].count - 1, through: 0, by: -1) where triadsRemaining > 0 {
-                            if queues[qIdx][pIdx].color == oldColor {
-                                queues[qIdx][pIdx].color = adoptedColor
-                                triadsRemaining -= 1
-                            }
-                        }
-                    }
-                    if triadsRemaining > 0 {
-                        let descCircleIndices = circlePassengers.indices.sorted {
-                            (circlePassengers[$0].circleSlot ?? -1) > (circlePassengers[$1].circleSlot ?? -1)
-                        }
-                        for cIdx in descCircleIndices where triadsRemaining > 0 {
-                            if circlePassengers[cIdx].color == oldColor {
-                                circlePassengers[cIdx].color = adoptedColor
-                                triadsRemaining -= 1
-                            }
-                        }
-                    }
-                }
-            }
+            rebalanceParityForColorChange(
+                busIndex: idx,
+                oldColor: oldColor,
+                newColor: adoptedColor,
+                buses: &buses,
+                circlePassengers: &circlePassengers,
+                queues: &queues,
+                orderIndexByID: orderIndexByID
+            )
 
             buses[idx].color = adoptedColor
             buses[idx].hasAdoptedWildcardColor = true
@@ -509,10 +655,12 @@ enum LotGameplayRules {
     }
 
     /// Boards one 3-passenger triad of `passengerColor` into the appropriate primary or secondary cabin of `bus`.
+    /// Enforces Sequential Front-First boarding on Split Coaches (front cabin must fill 100% before rear cabin boards).
     static func applyBoardedTriad(of passengerColor: PassengerColor, to bus: inout Bus) {
         if passengerColor == bus.color && bus.boardedCount < bus.primaryCapacity {
             bus.boardedCount += LevelConfig.groupBatchSize
         } else if let sec = bus.secondaryColor,
+                  bus.boardedCount >= bus.primaryCapacity,
                   passengerColor == sec && bus.secondaryBoardedCount < bus.secondaryCapacity {
             bus.secondaryBoardedCount += LevelConfig.groupBatchSize
         }

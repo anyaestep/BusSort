@@ -99,7 +99,7 @@ public struct BusSortMainView: View {
                             activeEvents: viewModel.activeBoardingEvents,
                             isFeverMode: viewModel.isFeverMode,
                             isZenMode: viewModel.isZenMode,
-                            hasStrictBoardingGate: viewModel.levelConfig.hasStrictBoardingGate,
+                            hasStrictBoardingGate: viewModel.levelConfig.hasRestrictedBoardingArc,
                             boardingGateWindow: viewModel.levelConfig.boardingGateWindow,
                             levelNumber: viewModel.levelConfig.levelNumber,
                             layoutArchetype: viewModel.levelConfig.layoutArchetype,
@@ -188,6 +188,45 @@ public struct BusSortMainView: View {
                     endOfLevelOverlay
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         .zIndex(1000)
+                }
+
+                // Active Endgame Rotating Mutator Chip (Levels 50+, tappable for details)
+                if let mutator = viewModel.levelConfig.levelMutator,
+                   viewModel.status == .playing,
+                   viewModel.statusBannerMessage == nil {
+                    VStack {
+                        Button {
+                            viewModel.tapMutatorBadge()
+                        } label: {
+                            HStack(spacing: 4.5) {
+                                Image(systemName: mutator.iconName)
+                                    .font(.system(size: 9.5, weight: .black))
+                                    .foregroundStyle(Theme.gold)
+                                Text(mutator.title.uppercased())
+                                    .font(.system(size: 9.5, weight: .black, design: .rounded))
+                                    .tracking(0.5)
+                                    .foregroundStyle(Theme.ink)
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Theme.inkFaint)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(Theme.card.opacity(0.95))
+                                    .overlay(
+                                        Capsule().strokeBorder(Theme.gold.opacity(0.70), lineWidth: 1.0)
+                                    )
+                            )
+                            .shadow(color: Theme.ambientShadow, radius: 3, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, topBayQueueTotalHeight + 2)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: boardWidth, height: totalHeight)
+                    .zIndex(850)
                 }
 
                 // Floating Status / Feedback Banner rendered ABOVE overlays so rescue feedback is always visible
