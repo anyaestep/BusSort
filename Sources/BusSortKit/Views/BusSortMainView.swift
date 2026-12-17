@@ -260,6 +260,8 @@ public struct BusSortMainView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(1100)
                 }
+
+                SensoryFeedbackBridgeView(isActive: !showingLevelSheet && !showingGuideSheet)
             }
             .coordinateSpace(name: "BusSortBoard")
             .onPreferenceChange(BoardAnchorsPreferenceKey.self) { anchors in
@@ -786,5 +788,37 @@ private struct FloatingCoinRewardView: View {
                 animateUp = true
             }
         }
+    }
+}
+
+/// Zero-size SwiftUI `.sensoryFeedback` bridge mounted inside active windows/sheets
+/// so iOS 17+ routes tactile pulses natively through the active scene without legacy UIKit viewless generators.
+struct SensoryFeedbackBridgeView: View {
+    let isActive: Bool
+    private let bus = TactileFeedbackEngine.shared.hapticBus
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .sensoryFeedback(trigger: bus.latestTrigger) { _, trigger in
+                guard isActive, let trigger else { return nil }
+                switch trigger.event {
+                case .busTap:
+                    return .impact(flexibility: .solid, intensity: 0.78)
+                case .passengerBoard:
+                    return .impact(flexibility: .soft, intensity: 0.48)
+                case .busDepart:
+                    return .impact(flexibility: .rigid, intensity: 0.85)
+                case .blocked:
+                    return .warning
+                case .booster:
+                    return .impact(weight: .medium, intensity: 0.85)
+                case .levelWin:
+                    return .success
+                case .levelLose:
+                    return .error
+                }
+            }
     }
 }

@@ -76,6 +76,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
     public var completedLevels: Set<Int>
     public var levelStars: [Int: Int]?
     public var isSoundEnabled: Bool?
+    public var isHapticsEnabled: Bool?
     public var isZenMode: Bool
     public var coins: Int
     public var boosterCounts: [String: Int]
@@ -89,6 +90,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
         completedLevels: Set<Int> = [],
         levelStars: [Int: Int]? = nil,
         isSoundEnabled: Bool? = true,
+        isHapticsEnabled: Bool? = true,
         isZenMode: Bool = false,
         coins: Int = 250,
         boosterCounts: [String: Int] = [:],
@@ -101,6 +103,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
         self.completedLevels = completedLevels
         self.levelStars = levelStars
         self.isSoundEnabled = isSoundEnabled
+        self.isHapticsEnabled = isHapticsEnabled
         self.isZenMode = isZenMode
         self.coins = max(0, coins)
         self.boosterCounts = boosterCounts
@@ -110,7 +113,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case currentLevel, highestUnlockedLevel, completedLevels, levelStars, isSoundEnabled
+        case currentLevel, highestUnlockedLevel, completedLevels, levelStars, isSoundEnabled, isHapticsEnabled
         case isZenMode, coins, boosterCounts, customCapacityFilter, activeLevel, busVisualStyle
     }
 
@@ -123,6 +126,7 @@ public struct SavedGameProgress: Equatable, Codable, Sendable {
         self.completedLevels = try c.decodeIfPresent(Set<Int>.self, forKey: .completedLevels) ?? []
         self.levelStars = try c.decodeIfPresent([Int: Int].self, forKey: .levelStars)
         self.isSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .isSoundEnabled) ?? true
+        self.isHapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .isHapticsEnabled) ?? true
         self.isZenMode = try c.decodeIfPresent(Bool.self, forKey: .isZenMode) ?? false
         self.coins = max(0, try c.decodeIfPresent(Int.self, forKey: .coins) ?? 250)
         self.boosterCounts = try c.decodeIfPresent([String: Int].self, forKey: .boosterCounts) ?? [:]

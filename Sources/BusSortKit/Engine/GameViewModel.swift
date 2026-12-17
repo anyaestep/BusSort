@@ -69,6 +69,14 @@ public final class GameViewModel {
             }
         }
     }
+    public var isHapticsEnabled: Bool = true {
+        didSet {
+            TactileFeedbackEngine.shared.isHapticsEnabled = isHapticsEnabled
+            if isInitialized {
+                saveProgress(immediate: true)
+            }
+        }
+    }
     public var busVisualStyle: BusVisualStyle = .clayExtruded {
         didSet {
             if isInitialized {
@@ -181,9 +189,11 @@ public final class GameViewModel {
             self.completedLevels = saved.completedLevels
             self.levelStars = saved.levelStars ?? [:]
             self.isSoundEnabled = saved.isSoundEnabled ?? true
+            self.isHapticsEnabled = saved.isHapticsEnabled ?? true
             self.isZenMode = saved.isZenMode
             self.busVisualStyle = saved.busVisualStyle ?? .clayExtruded
             TactileFeedbackEngine.shared.isEnabled = self.isSoundEnabled
+            TactileFeedbackEngine.shared.isHapticsEnabled = self.isHapticsEnabled
             var validFilter = Set(saved.customCapacityFilter.map(Bus.normalizeCapacity))
             // Migrate pre-XL saves (`[3, 9, 18]`) so the new 27-seat XL bus is enabled automatically!
             if validFilter == Set([3, 9, 18]) {

@@ -17,8 +17,20 @@ struct LevelAndCapacitySettingsSheet: View {
     @State private var jumpInput = ""
     @State private var initialCapacityFilter: Set<Int> = []
     @State private var didSelectExplicitLevel = false
+    @State private var lockedLevelHint: String? = nil
 
     private let chapterSize = 20
+
+    static func visibleMaxLevel(maxUnlockedLevel: Int, chapterSize: Int = 20) -> Int {
+        let clamped = max(1, maxUnlockedLevel)
+        let size = max(1, chapterSize)
+        let chapterEnd = ((clamped + size - 1) / size) * size
+        return max(chapterEnd, clamped + 5)
+    }
+
+    static func lockedLevelHintMessage(requestedLevel: Int, maxUnlockedLevel: Int) -> String {
+        "Level \(requestedLevel) is locked — finish Level \(maxUnlockedLevel) first to unlock Level \(maxUnlockedLevel + 1)."
+    }
 
     init(viewModel: GameViewModel, initialTab: MenuSheetTab = .settings) {
         self.viewModel = viewModel
@@ -30,8 +42,12 @@ struct LevelAndCapacitySettingsSheet: View {
         max(15, max(viewModel.highestUnlockedLevel, viewModel.levelConfig.levelNumber))
     }
 
+    private var visibleGridMaxLevel: Int {
+        Self.visibleMaxLevel(maxUnlockedLevel: maxSelectableLevel, chapterSize: chapterSize)
+    }
+
     private var chapterCount: Int {
-        max(1, (maxSelectableLevel + chapterSize - 1) / chapterSize)
+        max(1, (visibleGridMaxLevel + chapterSize - 1) / chapterSize)
     }
 
     private var currentLevelChapterIndex: Int {
@@ -41,7 +57,7 @@ struct LevelAndCapacitySettingsSheet: View {
     private func chapterRange(for index: Int) -> ClosedRange<Int> {
         let clamped = max(0, min(index, chapterCount - 1))
         let start = clamped * chapterSize + 1
-        let end = min(maxSelectableLevel, start + chapterSize - 1)
+        let end = min(visibleGridMaxLevel, start + chapterSize - 1)
         return start...max(start, end)
     }
 
@@ -97,15 +113,29 @@ struct LevelAndCapacitySettingsSheet: View {
                     #endif
                 Button("Cancel", role: .cancel) {}
                 Button("Go") {
-                    if let lvl = Int(jumpInput.trimmingCharacters(in: .whitespacesAndNewlines)),
-                       (1...maxSelectableLevel).contains(lvl) {
+                    let trimmed = jumpInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let lvl = Int(trimmed), (1...maxSelectableLevel).contains(lvl) {
+                        lockedLevelHint = nil
                         didSelectExplicitLevel = true
                         viewModel.loadLevel(lvl)
                         dismiss()
+                    } else if let lvl = Int(trimmed), lvl > maxSelectableLevel {
+                        TactileFeedbackEngine.shared.playBlocked()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            lockedLevelHint = Self.lockedLevelHintMessage(
+                                requestedLevel: lvl,
+                                maxUnlockedLevel: maxSelectableLevel
+                            )
+                        }
+                    } else {
+                        TactileFeedbackEngine.shared.playBlocked()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            lockedLevelHint = "Enter a valid level number between 1 and \(maxSelectableLevel)."
+                        }
                     }
                 }
             } message: {
-                Text("Enter a level number between 1 and \(maxSelectableLevel).")
+                Text("Enter an unlocked level (1–\(maxSelectableLevel)). Finish Level \(maxSelectableLevel) first to unlock Level \(maxSelectableLevel + 1).")
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -114,6 +144,7 @@ struct LevelAndCapacitySettingsSheet: View {
                     }
                 }
             }
+            .background(SensoryFeedbackBridgeView(isActive: true))
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -186,6 +217,52 @@ struct LevelAndCapacitySettingsSheet: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(viewModel.isZenMode ? Theme.positive.opacity(0.45) : Color.clear, lineWidth: 1.2)
+                        )
+                )
+
+                // Haptics Toggle
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Theme.accent.opacity(0.16))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "iphone.radiowaves.left.and.right")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Theme.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Haptics")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                        Text("Tactile feedback on taps, loading & departures")
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { viewModel.isHapticsEnabled },
+                            set: { enabled in
+                                viewModel.isHapticsEnabled = enabled
+                                if enabled {
+                                    TactileFeedbackEngine.shared.playBusTap()
+                                }
+                            }
+                        )
+                    )
+                    .labelsHidden()
+                    .tint(Theme.accent)
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(viewModel.isHapticsEnabled ? Theme.accent.opacity(0.09) : Color.secondary.opacity(0.09))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(viewModel.isHapticsEnabled ? Theme.accent.opacity(0.40) : Color.clear, lineWidth: 1.2)
                         )
                 )
 
@@ -391,7 +468,7 @@ struct LevelAndCapacitySettingsSheet: View {
                     }
 
                     // Chapter / Range Chip Strip (20-level chapters)
-                    if maxSelectableLevel > chapterSize {
+                    if visibleGridMaxLevel > chapterSize {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(0..<chapterCount, id: \.self) { index in
@@ -402,6 +479,7 @@ struct LevelAndCapacitySettingsSheet: View {
 
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.2)) {
+                                            lockedLevelHint = nil
                                             selectedRangeIndex = index
                                             chipProxy.scrollTo(index, anchor: .center)
                                         }
@@ -444,62 +522,140 @@ struct LevelAndCapacitySettingsSheet: View {
                         }
                     }
 
+                    if let hint = lockedLevelHint {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Theme.dangerAmber)
+                            Text(hint)
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    lockedLevelHint = nil
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Theme.dangerAmber.opacity(0.16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(Theme.dangerAmber.opacity(0.65), lineWidth: 1.1)
+                                )
+                        )
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
                     // 20-Level Grid (only selected chapter range)
                     let activeRange = chapterRange(for: selectedRangeIndex)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
                         ForEach(activeRange, id: \.self) { lvl in
+                            let isLocked = lvl > maxSelectableLevel
                             let isCurrent = viewModel.levelConfig.levelNumber == lvl
                             let isCompleted = viewModel.completedLevels.contains(lvl)
                             let isBoss = lvl >= 15 && lvl % 5 == 0
                             let stars = viewModel.levelStars[lvl, default: isCompleted ? 3 : 0]
                             Button {
-                                didSelectExplicitLevel = true
-                                viewModel.loadLevel(lvl)
-                                dismiss()
+                                if isLocked {
+                                    TactileFeedbackEngine.shared.playBlocked()
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        lockedLevelHint = Self.lockedLevelHintMessage(
+                                            requestedLevel: lvl,
+                                            maxUnlockedLevel: maxSelectableLevel
+                                        )
+                                    }
+                                } else {
+                                    lockedLevelHint = nil
+                                    didSelectExplicitLevel = true
+                                    viewModel.loadLevel(lvl)
+                                    dismiss()
+                                }
                             } label: {
                                 VStack(spacing: 2) {
-                                    Text("\(lvl)")
-                                        .font(.system(size: 16, weight: .black, design: .rounded))
-                                    Text(LevelLayoutArchetype.forLevel(lvl).title)
-                                        .font(.system(size: 7.5, weight: .semibold, design: .rounded))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.6)
-                                        .opacity(0.75)
-                                    if stars > 0 {
-                                        HStack(spacing: 1) {
-                                            ForEach(1...3, id: \.self) { s in
-                                                Image(systemName: s <= stars ? "star.fill" : "star")
-                                                    .font(.system(size: 7.5))
-                                                    .foregroundStyle(isCurrent ? Color.yellow : (s <= stars ? Theme.gold : Theme.inkFaint))
+                                    if isLocked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.secondary)
+                                        Text("\(lvl)")
+                                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.secondary)
+                                        Text("Locked")
+                                            .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(.secondary.opacity(0.8))
+                                    } else {
+                                        Text("\(lvl)")
+                                            .font(.system(size: 16, weight: .black, design: .rounded))
+                                        Text(LevelLayoutArchetype.forLevel(lvl).title)
+                                            .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.6)
+                                            .opacity(0.75)
+                                        if stars > 0 {
+                                            HStack(spacing: 1) {
+                                                ForEach(1...3, id: \.self) { s in
+                                                    Image(systemName: s <= stars ? "star.fill" : "star")
+                                                        .font(.system(size: 7.5))
+                                                        .foregroundStyle(isCurrent ? Color.yellow : (s <= stars ? Theme.gold : Theme.inkFaint))
+                                                }
                                             }
+                                            .padding(.top, 1)
                                         }
-                                        .padding(.top, 1)
                                     }
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                                 .background(
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(isCurrent ? Theme.accent : (isCompleted ? Theme.positive.opacity(0.16) : Color.secondary.opacity(0.14)))
+                                        .fill(
+                                            isLocked
+                                                ? Color.secondary.opacity(0.07)
+                                                : (isCurrent ? Theme.accent : (isCompleted ? Theme.positive.opacity(0.16) : Color.secondary.opacity(0.14)))
+                                        )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .strokeBorder(isBoss && !isCurrent ? Theme.gold.opacity(0.55) : Color.clear, lineWidth: 1.2)
+                                                .strokeBorder(
+                                                    isLocked
+                                                        ? Color.secondary.opacity(0.22)
+                                                        : (isBoss && !isCurrent ? Theme.gold.opacity(0.55) : Color.clear),
+                                                    lineWidth: isLocked ? 0.9 : 1.2
+                                                )
                                         )
                                 )
-                                .foregroundStyle(isCurrent ? .white : .primary)
+                                .foregroundStyle(isCurrent ? .white : (isLocked ? .secondary : .primary))
+                                .opacity(isLocked ? 0.72 : 1.0)
                             }
                             .buttonStyle(.plain)
                         }
                     }
 
                     // Compact Footer
-                    Text("\(viewModel.completedLevels.count) / \(maxSelectableLevel) completed  •  Gold border denotes Boss Level")
-                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    VStack(spacing: 4) {
+                        Text("\(viewModel.completedLevels.count) / \(maxSelectableLevel) completed  •  Gold border denotes Boss Level")
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+
+                        HStack(spacing: 4) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("Finish Level \(maxSelectableLevel) to unlock Level \(maxSelectableLevel + 1)")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        }
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 2)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)

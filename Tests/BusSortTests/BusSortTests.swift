@@ -2714,7 +2714,7 @@ struct BusSortTests {
         #expect(resized.left != first.left)
     }
 
-    @Test("TactileFeedbackEngine fires immediate tap haptics even when muted and emits zero async boarding/departure haptics")
+    @Test("TactileFeedbackEngine publishes SwiftUI sensoryFeedback bus triggers when muted, throttles boarding, and honors isHapticsEnabled")
     @MainActor
     func testHapticsThrottlingAndMuteGating() {
         let engine = TactileFeedbackEngine.shared
@@ -2733,21 +2733,28 @@ struct BusSortTests {
         engine.resetHapticMetricsForTesting()
         engine.playBusTap()
         #expect(engine.totalHapticsTriggered == 1)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 1, event: .busTap))
         #expect(!engine.isAudioEngineRunning)
 
-        // 2. Async boarding waves and departures must emit ZERO haptics (no delayed/leftover vibrations)
+        // 2. Boarding wave triggers only once on stepIndex == 0 (never per-triad on 1..<12)
         for step in 0..<12 {
             engine.playPassengerBoard(stepIndex: step)
         }
-        engine.playBusDepart()
-        engine.playBusDepart()
-        #expect(engine.totalHapticsTriggered == 1)
-
-        // 3. Direct alert/blocked feedback fires immediately on its own channel
-        engine.playBlocked()
         #expect(engine.totalHapticsTriggered == 2)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 2, event: .passengerBoard))
 
-        // 4. Explicitly disabling haptics silences all haptic channels
+        // 3. Departure triggers once and coalesces repeated calls inside the cooldown window
+        engine.playBusDepart()
+        engine.playBusDepart()
+        #expect(engine.totalHapticsTriggered == 3)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 3, event: .busDepart))
+
+        // 4. Direct alert/blocked feedback fires immediately on its own channel
+        engine.playBlocked()
+        #expect(engine.totalHapticsTriggered == 4)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 4, event: .blocked))
+
+        // 5. Explicitly disabling haptics silences all haptic channels
         engine.isHapticsEnabled = false
         engine.resetHapticMetricsForTesting()
         engine.playBusTap()
@@ -2758,5 +2765,65 @@ struct BusSortTests {
         engine.playLevelWin()
         engine.playLevelLose()
         #expect(engine.totalHapticsTriggered == 0)
+        #expect(engine.hapticBus.latestTrigger == nil)
+    }
+
+    @Test("Haptics preference persists with legacy true default, and Levels sheet shows locked tiles with clear unlock hints")
+    @MainActor
+    func testHapticsPersistenceAndLockedLevelHints() throws {
+        // Legacy SavedGameProgress JSON missing isHapticsEnabled defaults cleanly to true
+        let legacyJSON = """
+        {
+          "currentLevel": 18,
+          "highestUnlockedLevel": 22,
+          "completedLevels": [1, 2],
+          "isZenMode": false,
+          "coins": 300,
+          "boosterCounts": {},
+          "customCapacityFilter": [3, 9, 18, 27]
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(SavedGameProgress.self, from: legacyJSON)
+        #expect(decodedLegacy.isHapticsEnabled == true)
+
+        // Round-trip persistence of isHapticsEnabled = false through GameViewModel + UserDefaults
+        let suiteName = "BusSortTest.HapticsPref.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storageKey = "test.haptics.pref"
+
+        let vm = GameViewModel(
+            levelNumber: 1,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        let originalGlobalHaptics = TactileFeedbackEngine.shared.isHapticsEnabled
+        defer { TactileFeedbackEngine.shared.isHapticsEnabled = originalGlobalHaptics }
+
+        #expect(vm.isHapticsEnabled == true)
+        vm.isHapticsEnabled = false
+        #expect(TactileFeedbackEngine.shared.isHapticsEnabled == false)
+
+        let reloadedVM = GameViewModel(
+            levelNumber: nil,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        #expect(reloadedVM.isHapticsEnabled == false)
+        #expect(TactileFeedbackEngine.shared.isHapticsEnabled == false)
+
+        // Levels sheet exposes locked preview tiles including across 20-level chapter boundaries
+        #expect(LevelAndCapacitySettingsSheet.visibleMaxLevel(maxUnlockedLevel: 15) == 20)
+        #expect(LevelAndCapacitySettingsSheet.visibleMaxLevel(maxUnlockedLevel: 230) == 240)
+        #expect(LevelAndCapacitySettingsSheet.visibleMaxLevel(maxUnlockedLevel: 240) == 245)
+
+        let hint = LevelAndCapacitySettingsSheet.lockedLevelHintMessage(requestedLevel: 18, maxUnlockedLevel: 15)
+        #expect(hint.contains("Level 18"))
+        #expect(hint.contains("finish Level 15"))
+        #expect(hint.contains("unlock Level 16"))
     }
 }

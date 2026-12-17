@@ -89,6 +89,7 @@ extension GameViewModel {
             completedLevels: completedLevels,
             levelStars: levelStars,
             isSoundEnabled: isSoundEnabled,
+            isHapticsEnabled: isHapticsEnabled,
             isZenMode: isZenMode,
             coins: coins,
             boosterCounts: rawBoosters,
