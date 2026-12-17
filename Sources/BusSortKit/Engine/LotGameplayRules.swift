@@ -70,6 +70,155 @@ struct FlatLotGrid {
     }
 }
 
+/// Incremental lot simulation board encapsulating `FlatLotGrid`, `busIndexByID`, and dynamic
+/// barrier/gate/bridge/underground/tunnel/runway synchronization so generator peel checks and
+/// full no-booster verification share a single source of truth.
+struct LotSimulationBoard {
+    var grid: FlatLotGrid
+    var busIndexByID: [UUID: Int]
+    let staticObstacles: Set<GridCoord>
+
+    init(
+        rows: Int,
+        cols: Int,
+        buses: [Bus],
+        obstacles: [GridCoord],
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier],
+        phaseGates: [PhaseGate],
+        pressureBridges: [PressureBridge]
+    ) {
+        self.staticObstacles = Set(obstacles).union(tunnels.map(\.coord))
+        self.busIndexByID = Dictionary(uniqueKeysWithValues: buses.enumerated().map { ($1.id, $0) })
+
+        var initialGrid = FlatLotGrid(rows: rows, cols: cols)
+        for obs in staticObstacles { initialGrid.markSolid(obs) }
+        for barrier in barriers where !barrier.isOpen { initialGrid.markSolid(barrier.coord) }
+        for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+            initialGrid.markBus(index: idx, busCells: bus.cells)
+        }
+        self.grid = initialGrid
+        syncDynamicGatesAndBridges(
+            buses: buses,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges
+        )
+    }
+
+    func isPathClear(for bus: Bus, busIndex: Int) -> Bool {
+        grid.isPathClear(for: bus, ignoringIndexA: busIndex)
+    }
+
+    mutating func clearBus(_ bus: Bus) {
+        grid.clearBus(busCells: bus.cells)
+    }
+
+    mutating func syncDynamicGatesAndBridges(
+        buses: [Bus],
+        barriers: [ColorBarrier],
+        phaseGates: [PhaseGate],
+        pressureBridges: [PressureBridge]
+    ) {
+        for gate in phaseGates {
+            if !gate.isOpen {
+                grid.markSolid(gate.coord)
+            } else if !staticObstacles.contains(gate.coord),
+                      !barriers.contains(where: { !$0.isOpen && $0.coord == gate.coord }),
+                      grid.value(row: gate.coord.row, col: gate.coord.col) == FlatLotGrid.solidCell {
+                grid.clear(gate.coord)
+            }
+        }
+        for bridge in pressureBridges {
+            let open = LotGameplayRules.isPressureBridgeOpen(bridge, buses: buses)
+            if !open {
+                grid.markSolid(bridge.bridgeCoord)
+            } else if !staticObstacles.contains(bridge.bridgeCoord),
+                      !barriers.contains(where: { !$0.isOpen && $0.coord == bridge.bridgeCoord }),
+                      grid.value(row: bridge.bridgeCoord.row, col: bridge.bridgeCoord.col) == FlatLotGrid.solidCell {
+                grid.clear(bridge.bridgeCoord)
+            }
+        }
+    }
+
+    mutating func promoteUndergroundAndSync(buses: inout [Bus]) {
+        let surfaced = LotGameplayRules.promoteUncoveredUndergroundBuses(buses: &buses)
+        for id in surfaced {
+            if let idx = busIndexByID[id] {
+                grid.markBus(index: idx, busCells: buses[idx].cells)
+            }
+        }
+    }
+
+    mutating func spawnTunnelsAndSync(buses: inout [Bus], tunnels: inout [GarageTunnel]) {
+        let beforeCount = buses.count
+        _ = LotGameplayRules.spawnReadyTunnelBuses(
+            buses: &buses,
+            tunnels: &tunnels,
+            surfaceOnlyOverlapCheck: false
+        )
+        if buses.count > beforeCount {
+            for newIdx in beforeCount..<buses.count {
+                busIndexByID[buses[newIdx].id] = newIdx
+                grid.markBus(index: newIdx, busCells: buses[newIdx].cells)
+            }
+        }
+    }
+
+    mutating func openBarriersMatching(colors: Set<PassengerColor>, barriers: inout [ColorBarrier]) {
+        guard !colors.isEmpty else { return }
+        for bIdx in barriers.indices where !barriers[bIdx].isOpen {
+            if colors.contains(barriers[bIdx].color) {
+                barriers[bIdx].isOpen = true
+                if !staticObstacles.contains(barriers[bIdx].coord) {
+                    grid.clear(barriers[bIdx].coord)
+                }
+            }
+        }
+    }
+
+    mutating func advanceRunwaysAndSync(
+        runways: inout [MovingRunway],
+        buses: inout [Bus],
+        obstacles: [GridCoord],
+        tunnels: [GarageTunnel],
+        barriers: [ColorBarrier],
+        phaseGates: [PhaseGate],
+        pressureBridges: [PressureBridge]
+    ) {
+        guard !runways.isEmpty else { return }
+        var prevCells: [(Int, [GridCoord])] = []
+        for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
+            prevCells.append((idx, bus.cells))
+        }
+        let shifted = LotGameplayRules.advanceMovingRunways(
+            runways: &runways,
+            buses: &buses,
+            obstacles: obstacles,
+            tunnels: tunnels,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges
+        )
+        if !shifted.isEmpty {
+            for (idx, oldCells) in prevCells where shifted.contains(buses[idx].id) {
+                grid.clearBus(busCells: oldCells)
+            }
+            for id in shifted {
+                if let idx = busIndexByID[id] {
+                    grid.markBus(index: idx, busCells: buses[idx].cells)
+                }
+            }
+            syncDynamicGatesAndBridges(
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            )
+        }
+    }
+}
+
 /// Structured result of inspecting a bus's exit ray across the lot occupancy index.
 struct ExitRayInspection {
     let canExit: Bool

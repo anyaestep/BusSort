@@ -464,6 +464,22 @@ public final class GameViewModel: ObservableObject {
         )
     }
 
+    /// Inspects `bus`'s exit ray against active lot entities without repeating board arrays at every caller.
+    func inspectExitRay(
+        for bus: Bus,
+        using occupancy: LotOccupancyIndex? = nil,
+        ignoringBusIDs: Set<UUID> = []
+    ) -> ExitRayInspection {
+        (occupancy ?? makeOccupancyIndex()).inspectExitRay(
+            for: bus,
+            buses: buses,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges,
+            ignoringBusIDs: ignoringBusIDs
+        )
+    }
+
     /// True when at least one surface `.inLot` bus currently holds `bridge.plateCoord` down.
     public func isPressureBridgeOpen(_ bridge: PressureBridge) -> Bool {
         LotGameplayRules.isPressureBridgeOpen(bridge, buses: buses)
@@ -472,24 +488,12 @@ public final class GameViewModel: ObservableObject {
     /// Returns the first closed Color-Keyed Barrier along `bus`'s straight-line exit path before hitting
     /// any surface bus, obstacle, tunnel, or grid edge.
     public func blockingBarrier(for bus: Bus) -> ColorBarrier? {
-        makeOccupancyIndex().inspectExitRay(
-            for: bus,
-            buses: buses,
-            barriers: barriers,
-            phaseGates: phaseGates,
-            pressureBridges: pressureBridges
-        ).blockingBarrier
+        inspectExitRay(for: bus).blockingBarrier
     }
 
     /// Checks whether a bus in the parking lot has a clear straight-line path to exit.
     public func checkExitPath(for bus: Bus) -> (canExit: Bool, blocker: Bus?) {
-        let result = makeOccupancyIndex().inspectExitRay(
-            for: bus,
-            buses: buses,
-            barriers: barriers,
-            phaseGates: phaseGates,
-            pressureBridges: pressureBridges
-        )
+        let result = inspectExitRay(for: bus)
         return (result.canExit, result.blockerBus)
     }
 
@@ -509,13 +513,7 @@ public final class GameViewModel: ObservableObject {
 
         // Underground deck check: underground buses cannot be dispatched (even in VIP mode) until uncovered!
         if targetBus.layer > 0 {
-            let inspection = makeOccupancyIndex().inspectExitRay(
-                for: targetBus,
-                buses: buses,
-                barriers: barriers,
-                phaseGates: phaseGates,
-                pressureBridges: pressureBridges
-            )
+            let inspection = inspectExitRay(for: targetBus)
             showBanner("Underground bus — clear surface buses above first!")
             triggerBlockedFeedback(busID: targetBus.id, blockerID: inspection.blockerBus?.id)
             return false
@@ -546,22 +544,8 @@ public final class GameViewModel: ObservableObject {
 
             let pairIDs: Set<UUID> = [targetBus.id, partnerBus.id]
             let occupancy = makeOccupancyIndex()
-            let targetInspection = occupancy.inspectExitRay(
-                for: targetBus,
-                buses: buses,
-                barriers: barriers,
-                phaseGates: phaseGates,
-                pressureBridges: pressureBridges,
-                ignoringBusIDs: pairIDs
-            )
-            let partnerInspection = occupancy.inspectExitRay(
-                for: partnerBus,
-                buses: buses,
-                barriers: barriers,
-                phaseGates: phaseGates,
-                pressureBridges: pressureBridges,
-                ignoringBusIDs: pairIDs
-            )
+            let targetInspection = inspectExitRay(for: targetBus, using: occupancy, ignoringBusIDs: pairIDs)
+            let partnerInspection = inspectExitRay(for: partnerBus, using: occupancy, ignoringBusIDs: pairIDs)
             if !targetInspection.canExit || !partnerInspection.canExit {
                 if let barrier = targetInspection.blockingBarrier ?? partnerInspection.blockingBarrier {
                     flashBlockedBarrier(barrier.id)
@@ -613,13 +597,7 @@ public final class GameViewModel: ObservableObject {
                 return false
             }
 
-            let inspection = makeOccupancyIndex().inspectExitRay(
-                for: targetBus,
-                buses: buses,
-                barriers: barriers,
-                phaseGates: phaseGates,
-                pressureBridges: pressureBridges
-            )
+            let inspection = inspectExitRay(for: targetBus)
             if !inspection.canExit {
                 if let barrier = inspection.blockingBarrier {
                     flashBlockedBarrier(barrier.id)
@@ -974,13 +952,7 @@ public final class GameViewModel: ObservableObject {
             let isAdjacentToVacated = buses[idx].cells.contains { busCell in
                 vacatedCells.contains { busCell.isOrthogonallyAdjacent(to: $0) }
             }
-            let hasOpenExit = occupancy.inspectExitRay(
-                for: buses[idx],
-                buses: buses,
-                barriers: barriers,
-                phaseGates: phaseGates,
-                pressureBridges: pressureBridges
-            ).canExit
+            let hasOpenExit = inspectExitRay(for: buses[idx], using: occupancy).canExit
             if isAdjacentToVacated || hasOpenExit {
                 buses[idx].isMystery = false
             }

@@ -378,7 +378,7 @@ public struct StationQueuesView: View {
             pts.append(p)
             if i > 0 {
                 let prev = pts[i - 1]
-                cumLen.append(cumLen.last! + hypot(p.x - prev.x, p.y - prev.y))
+                cumLen.append((cumLen.last ?? 0) + hypot(p.x - prev.x, p.y - prev.y))
             }
         }
 

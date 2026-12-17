@@ -60,8 +60,8 @@ extension LevelGenerator {
         // L24+: Priority VIP Rider (Crowned Passenger):
         // Mark 1 passenger (L24–L39) or 2 passengers (L40+) in the early stream (`queues[0]` first so they enter the circle quickly)
         // with `isVIPRider = true` and `vipMovesRemaining = 5`.
-        if levelNumber >= 24 {
-            let targetVIPCount = levelNumber >= 40 ? 2 : 1
+        let targetVIPCount = LevelConfig.forLevel(levelNumber).featurePolicy.vipRiderTarget
+        if targetVIPCount > 0 {
             var markedCount = 0
 
             if !leftQueue.isEmpty {
@@ -232,7 +232,6 @@ extension LevelGenerator {
     public static func verifySolvableWithoutBoosters(_ level: GeneratedLevel) -> Bool {
         let config = level.config
         var buses = level.buses
-        let staticObstacles = Set(level.obstacles).union(level.tunnels.map(\.coord))
         var tunnels = level.tunnels
         var barriers = level.barriers
         var runways = level.runways
@@ -245,70 +244,18 @@ extension LevelGenerator {
             ? Array(level.queues.prefix(2))
             : Array((level.queues + [[], []]).prefix(2))
 
-        var busIndexByID: [UUID: Int] = [:]
-        busIndexByID.reserveCapacity(buses.count + tunnels.count * 2)
-        for (idx, bus) in buses.enumerated() {
-            busIndexByID[bus.id] = idx
-        }
-
-        // Maintain flat surface occupancy grid incrementally for O(1) ray checks
-        var grid = FlatLotGrid(rows: config.gridRows, cols: config.gridCols)
-        for obs in staticObstacles { grid.markSolid(obs) }
-        for barrier in barriers where !barrier.isOpen { grid.markSolid(barrier.coord) }
-        for gate in phaseGates where !gate.isOpen { grid.markSolid(gate.coord) }
-        for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
-            grid.markBus(index: idx, busCells: bus.cells)
-        }
-
-        func syncDynamicGateAndBridgeCells() {
-            for gate in phaseGates {
-                if !gate.isOpen {
-                    grid.markSolid(gate.coord)
-                } else if !staticObstacles.contains(gate.coord) && !barriers.contains(where: { !$0.isOpen && $0.coord == gate.coord }) {
-                    if grid.value(row: gate.coord.row, col: gate.coord.col) == FlatLotGrid.solidCell {
-                        grid.clear(gate.coord)
-                    }
-                }
-            }
-            for bridge in pressureBridges {
-                let open = LotGameplayRules.isPressureBridgeOpen(bridge, buses: buses)
-                if !open {
-                    grid.markSolid(bridge.bridgeCoord)
-                } else if !staticObstacles.contains(bridge.bridgeCoord) && !barriers.contains(where: { !$0.isOpen && $0.coord == bridge.bridgeCoord }) {
-                    if grid.value(row: bridge.bridgeCoord.row, col: bridge.bridgeCoord.col) == FlatLotGrid.solidCell {
-                        grid.clear(bridge.bridgeCoord)
-                    }
-                }
-            }
-        }
-        syncDynamicGateAndBridgeCells()
-
-        func promoteAndSyncGrid() {
-            let surfaced = LotGameplayRules.promoteUncoveredUndergroundBuses(buses: &buses)
-            for id in surfaced {
-                if let idx = busIndexByID[id] {
-                    grid.markBus(index: idx, busCells: buses[idx].cells)
-                }
-            }
-        }
-
-        func spawnTunnelsAndSyncGrid() {
-            let beforeCount = buses.count
-            _ = LotGameplayRules.spawnReadyTunnelBuses(
-                buses: &buses,
-                tunnels: &tunnels,
-                surfaceOnlyOverlapCheck: false
-            )
-            if buses.count > beforeCount {
-                for newIdx in beforeCount..<buses.count {
-                    busIndexByID[buses[newIdx].id] = newIdx
-                    grid.markBus(index: newIdx, busCells: buses[newIdx].cells)
-                }
-            }
-        }
-
-        promoteAndSyncGrid()
-        spawnTunnelsAndSyncGrid()
+        var board = LotSimulationBoard(
+            rows: config.gridRows,
+            cols: config.gridCols,
+            buses: buses,
+            obstacles: level.obstacles,
+            tunnels: tunnels,
+            barriers: barriers,
+            phaseGates: phaseGates,
+            pressureBridges: pressureBridges
+        )
+        board.promoteUndergroundAndSync(buses: &buses)
+        board.spawnTunnelsAndSync(buses: &buses, tunnels: &tunnels)
 
         let orderIndexByID = Dictionary(uniqueKeysWithValues: level.solutionOrder.enumerated().map { ($1, $0) })
 
@@ -388,17 +335,10 @@ extension LevelGenerator {
                     buses[idx].state = .departed
                     bays[bayIdx] = nil
                     bayBusIndices[bayIdx] = nil
-                    for bIdx in barriers.indices where !barriers[bIdx].isOpen {
-                        if barriers[bIdx].color == departingColor || barriers[bIdx].color == departingSecondary {
-                            barriers[bIdx].isOpen = true
-                            if !staticObstacles.contains(barriers[bIdx].coord) {
-                                grid.clear(barriers[bIdx].coord)
-                            }
-                        }
-                    }
                 }
             }
             if !departedColors.isEmpty {
+                board.openBarriersMatching(colors: departedColors, barriers: &barriers)
                 _ = LotGameplayRules.unlockColorLockedBuses(departedColors: departedColors, buses: &buses)
             }
         }
@@ -410,7 +350,7 @@ extension LevelGenerator {
                 continue
             }
 
-            guard let busIdx = busIndexByID[busID],
+            guard let busIdx = board.busIndexByID[busID],
                   buses[busIdx].state == .inLot,
                   buses[busIdx].layer == 0,
                   !buses[busIdx].isLocked,
@@ -418,7 +358,7 @@ extension LevelGenerator {
                 return false
             }
 
-            guard grid.isPathClear(for: buses[busIdx], ignoringIndexA: busIdx) else {
+            guard board.isPathClear(for: buses[busIdx], busIndex: busIdx) else {
                 return false
             }
 
@@ -428,7 +368,7 @@ extension LevelGenerator {
                 guard buses[partnerIdx].layer == 0,
                       !buses[partnerIdx].isLocked,
                       !buses[partnerIdx].isColorLocked,
-                      grid.isPathClear(for: buses[partnerIdx], ignoringIndexA: partnerIdx) else {
+                      board.isPathClear(for: buses[partnerIdx], busIndex: partnerIdx) else {
                     return false
                 }
                 dispatchIndices.append(partnerIdx)
@@ -443,7 +383,7 @@ extension LevelGenerator {
 
             for (offset, dIdx) in dispatchIndices.enumerated() {
                 let targetBay = freeBays[offset]
-                grid.clearBus(busCells: buses[dIdx].cells)
+                board.clearBus(buses[dIdx])
                 LotGameplayRules.lockChameleonOnDispatch(
                     busIndex: dIdx,
                     buses: &buses,
@@ -459,41 +399,29 @@ extension LevelGenerator {
                 bayBusIndices[targetBay] = dIdx
             }
 
-            promoteAndSyncGrid()
-            spawnTunnelsAndSyncGrid()
+            board.promoteUndergroundAndSync(buses: &buses)
+            board.spawnTunnelsAndSync(buses: &buses, tunnels: &tunnels)
 
             if !phaseGates.isEmpty {
                 LotGameplayRules.togglePhaseGates(&phaseGates)
             }
             LotGameplayRules.advanceChameleonBuses(&buses)
-            syncDynamicGateAndBridgeCells()
+            board.syncDynamicGatesAndBridges(
+                buses: buses,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            )
 
-            if !runways.isEmpty {
-                var prevCells: [(Int, [GridCoord])] = []
-                for (idx, bus) in buses.enumerated() where bus.state == .inLot && bus.layer == 0 {
-                    prevCells.append((idx, bus.cells))
-                }
-                let shifted = LotGameplayRules.advanceMovingRunways(
-                    runways: &runways,
-                    buses: &buses,
-                    obstacles: level.obstacles,
-                    tunnels: tunnels,
-                    barriers: barriers,
-                    phaseGates: phaseGates,
-                    pressureBridges: pressureBridges
-                )
-                if !shifted.isEmpty {
-                    for (idx, oldCells) in prevCells where shifted.contains(buses[idx].id) {
-                        grid.clearBus(busCells: oldCells)
-                    }
-                    for id in shifted {
-                        if let idx = busIndexByID[id] {
-                            grid.markBus(index: idx, busCells: buses[idx].cells)
-                        }
-                    }
-                    syncDynamicGateAndBridgeCells()
-                }
-            }
+            board.advanceRunwaysAndSync(
+                runways: &runways,
+                buses: &buses,
+                obstacles: level.obstacles,
+                tunnels: tunnels,
+                barriers: barriers,
+                phaseGates: phaseGates,
+                pressureBridges: pressureBridges
+            )
 
             for idx in buses.indices where buses[idx].state == .inLot {
                 if buses[idx].lockRemaining > 0 {

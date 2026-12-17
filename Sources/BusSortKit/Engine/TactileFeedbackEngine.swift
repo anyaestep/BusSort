@@ -26,6 +26,7 @@ public final class TactileFeedbackEngine {
     private var format: AVAudioFormat?
     private var cachedBuffers: [String: AVAudioPCMBuffer] = [:]
     private var idleSuspendTask: Task<Void, Never>?
+    private var fanfareTasks: [Task<Void, Never>] = []
 
     /// Exposed for energy/thermal regression tests to confirm the audio engine suspends when muted or backgrounded.
     public var isAudioEngineRunning: Bool { isEngineStarted }
@@ -51,6 +52,10 @@ public final class TactileFeedbackEngine {
     public func suspendAudioIfNeeded() {
         idleSuspendTask?.cancel()
         idleSuspendTask = nil
+        for task in fanfareTasks {
+            task.cancel()
+        }
+        fanfareTasks.removeAll()
         guard isEngineStarted else { return }
         playerNode.stop()
         engine.pause()
@@ -173,12 +178,19 @@ public final class TactileFeedbackEngine {
         #if os(iOS)
         notificationHaptic.notificationOccurred(.success)
         #endif
+        for task in fanfareTasks {
+            task.cancel()
+        }
+        fanfareTasks.removeAll()
+        guard isEnabled else { return }
         let notes: [Double] = [523.25, 659.25, 783.99, 1046.50]
         for (i, hz) in notes.enumerated() {
-            Task { @MainActor in
+            let task = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(i) * 95_000_000)
+                guard let self, !Task.isCancelled, self.isEnabled else { return }
                 self.playTone(frequencies: [hz, hz * 1.5], duration: 0.34, amplitude: 0.22, harmonicMix: 0.18)
             }
+            fanfareTasks.append(task)
         }
     }
 

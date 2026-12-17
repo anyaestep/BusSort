@@ -2481,4 +2481,73 @@ struct BusSortTests {
             "Endgame levels should exert stronger strategic resistance against a zero-lookahead greedy player than early levels"
         )
     }
+
+    @Test("Capacity override preserves levelMutator, LevelFeaturePolicy scales cleanly, and mutator banner does not duplicate title")
+    @MainActor
+    func testCapacityOverridePreservesMutatorAndFeaturePolicyScalesCleanly() {
+        let l52Base = LevelConfig.forLevel(52)
+        let expectedMutator = l52Base.levelMutator
+        #expect(expectedMutator != nil)
+
+        let overriddenConfig = l52Base.withAllowedCapacities([3, 9, 18])
+        #expect(overriddenConfig.levelMutator == expectedMutator)
+        #expect(overriddenConfig.allowedCapacities == [3, 9, 18])
+
+        let generated = LevelGenerator.generate(
+            levelNumber: 52,
+            customSeed: 5252,
+            allowedCapacitiesOverride: [3, 9, 18]
+        )
+        #expect(generated.config.levelMutator == expectedMutator)
+        #expect(generated.buses.allSatisfy { [3, 9, 18].contains($0.capacity) })
+        #expect(LevelGenerator.verifySolvableWithoutBoosters(generated) == true)
+
+        let vm = GameViewModel(levelNumber: 52, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(generated)
+        vm.tapMutatorBadge()
+        if let mutator = expectedMutator, let banner = vm.statusBannerMessage {
+            let occurrences = banner.components(separatedBy: mutator.title).count - 1
+            #expect(occurrences == 1)
+        }
+
+        // Verify LevelFeaturePolicy progression gates across L1, L25, L50, and L230
+        let p1 = LevelConfig.forLevel(1).featurePolicy
+        #expect(p1.staticObstacleTarget == 0)
+        #expect(p1.rareColorSlots == 0)
+        #expect(!p1.hasWildcardShuttle)
+        #expect(p1.chameleonTarget == 0)
+
+        let p25 = LevelConfig.forLevel(25).featurePolicy
+        #expect(p25.rareColorSlots == 2)
+        #expect(p25.hasWildcardShuttle)
+        #expect(p25.colorBarrierTarget >= 1)
+        #expect(p25.vipRiderTarget == 1)
+        #expect(p25.runwayTarget == 1)
+
+        let p230 = LevelConfig.forLevel(230).featurePolicy
+        #expect(p230.rareColorSlots == 3)
+        #expect(p230.splitCoachTarget >= 2)
+        #expect(p230.phaseGateTarget >= 1)
+        #expect(p230.pressureBridgeTarget >= 1)
+        #expect(p230.chameleonTarget >= 2)
+    }
+
+    @Test("TactileFeedbackEngine cancels scheduled win fanfare tasks when muted or suspended")
+    @MainActor
+    func testTactileFeedbackEngineCancelsFanfareOnSuspend() async throws {
+        let engine = TactileFeedbackEngine.shared
+        let originalEnabled = engine.isEnabled
+        defer {
+            engine.suspendAudioIfNeeded()
+            engine.isEnabled = originalEnabled
+        }
+
+        engine.isEnabled = false
+        engine.playLevelWin()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        #expect(!engine.isAudioEngineRunning)
+
+        engine.suspendAudioIfNeeded()
+        #expect(!engine.isAudioEngineRunning)
+    }
 }

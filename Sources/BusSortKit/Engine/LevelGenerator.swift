@@ -25,9 +25,6 @@ public struct SeededRandomGenerator: RandomNumberGenerator, Sendable {
 /// - Passengers strictly organized in contiguous rows of 3 of the same color
 public enum LevelGenerator {
 
-    public static let horizontalLaneRows: [(row: Int, direction: GridDirection)] = []
-    public static let verticalBands: [(startRow: Int, height: Int)] = []
-
     /// 28 flush 3-abreast rows in the carousel (= 84 people marching in a dense beaded chain!).
     public static let circleTargetPassengers: Int = 28
 
@@ -38,21 +35,7 @@ public enum LevelGenerator {
     ) -> GeneratedLevel {
         var baseConfig = LevelConfig.forLevel(levelNumber)
         if let overrideCaps = allowedCapacitiesOverride, !overrideCaps.isEmpty {
-            let validCaps = overrideCaps.map(Bus.normalizeCapacity)
-            baseConfig = LevelConfig(
-                levelNumber: baseConfig.levelNumber,
-                layoutArchetype: baseConfig.layoutArchetype,
-                gridRows: baseConfig.gridRows,
-                gridCols: baseConfig.gridCols,
-                holdingBayCount: baseConfig.holdingBayCount,
-                allowedCapacities: validCaps,
-                colorCount: baseConfig.colorCount,
-                queueShuffleWindow: baseConfig.queueShuffleWindow,
-                maxColorRunLength: baseConfig.maxColorRunLength,
-                targetFillDensity: baseConfig.targetFillDensity,
-                mysteryBusRatio: baseConfig.mysteryBusRatio,
-                lockedBusCount: baseConfig.lockedBusCount
-            )
+            baseConfig = baseConfig.withAllowedCapacities(overrideCaps)
         }
 
         let seed = customSeed ?? UInt64.random(in: 1...UInt64.max)
@@ -340,8 +323,8 @@ public enum LevelGenerator {
         // Seed static curb/planter obstacles on Levels 10+ (4–10 spaced cells that narrow exit corridors)
         var obstacleSet = Set<GridCoord>()
         var occupiedGrid = Array(repeating: false, count: gridSize)
-        if config.levelNumber >= 10 {
-            let targetObstacles = min(10, 4 + (config.levelNumber - 10) / 4)
+        let targetObstacles = config.featurePolicy.staticObstacleTarget
+        if targetObstacles > 0 {
             let candidateObs = activeMask.filter { coord in
                 let isNearEdge = coord.row == 0 || coord.row == rows - 1 || coord.col == 0 || coord.col == cols - 1
                 let isMidCorridor = (coord.row >= 3 && coord.row <= rows - 4 && coord.col >= 3 && coord.col <= cols - 4)
@@ -818,9 +801,9 @@ public enum LevelGenerator {
             let roll = Double(rng.next() % 1000) / 1000.0
             let chosenIdx: Int
             if !newlyUnblocked.isEmpty && roll < depthBias {
-                chosenIdx = newlyUnblocked.randomElement(using: &rng)!
+                chosenIdx = newlyUnblocked.randomElement(using: &rng) ?? currentlyFree[0]
             } else {
-                chosenIdx = currentlyFree.randomElement(using: &rng)!
+                chosenIdx = currentlyFree.randomElement(using: &rng) ?? currentlyFree[0]
             }
 
             order.append(buses[chosenIdx].id)
@@ -834,33 +817,6 @@ public enum LevelGenerator {
         }
 
         return order
-    }
-
-    public static func isPathClear(
-        for bus: Bus,
-        amongIndices: Set<Int>,
-        allBuses: [Bus],
-        obstacles: Set<GridCoord> = [],
-        rows: Int,
-        cols: Int
-    ) -> Bool {
-        var occupiedByOthers = obstacles
-        for idx in amongIndices {
-            let other = allBuses[idx]
-            guard other.id != bus.id else { continue }
-            for cell in other.cells {
-                occupiedByOthers.insert(cell)
-            }
-        }
-
-        var cursor = bus.headCell.step(bus.direction)
-        while cursor.row >= 0 && cursor.row < rows && cursor.col >= 0 && cursor.col < cols {
-            if occupiedByOthers.contains(cursor) {
-                return false
-            }
-            cursor = cursor.step(bus.direction)
-        }
-        return true
     }
 
     /// Returns all in-bounds grid coordinates strictly ahead of `head` along `direction` to the lot perimeter.

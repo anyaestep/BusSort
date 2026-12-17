@@ -428,11 +428,10 @@ struct LevelAndCapacitySettingsSheet: View {
                             }
                             .padding(.vertical, 2)
                         }
-                        .onAppear {
-                            let target = selectedRangeIndex
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                chipProxy.scrollTo(target, anchor: .center)
-                            }
+                        .task {
+                            try? await Task.sleep(nanoseconds: 50_000_000)
+                            guard !Task.isCancelled else { return }
+                            chipProxy.scrollTo(selectedRangeIndex, anchor: .center)
                         }
                     }
 

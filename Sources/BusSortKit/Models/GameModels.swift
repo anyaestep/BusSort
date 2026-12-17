@@ -158,10 +158,11 @@ public enum StationLineSide: Int, CaseIterable, Codable, Sendable {
 }
 
 /// Represents a bus on the parking lot or in a holding bay.
-/// Capacity is strictly one of the 3 proportional sizes (Groups of 3):
-/// - 3 seats  (1 triad) -> 2 cells (Compact Car)
+/// Capacity is strictly one of the 4 proportional sizes (Groups of 3):
+/// - 3 seats  (1 triad)  -> 2 cells (Compact Car)
 /// - 9 seats  (3 triads) -> 3 cells (Minibus)
 /// - 18 seats (6 triads) -> 4 cells (City Coach)
+/// - 27 seats (9 triads) -> 5 cells (XL Articulated Coach)
 public struct Bus: Identifiable, Equatable, Codable, Sendable {
     public static let minCapacity = 3
     public static let maxCapacity = 27
@@ -374,6 +375,20 @@ public struct Bus: Identifiable, Equatable, Codable, Sendable {
     /// True when a Split Coach's rear cabin is still sealed behind its front cabin (front must fill 100% first).
     public var isRearCabinLocked: Bool {
         isSplitCoach && boardedCount < primaryCapacity
+    }
+
+    /// True when this surface bus has no conflicting modifier stacked on it, making it eligible for
+    /// single-mechanic assignment (Tandem, Chameleon, Color-Lock, Wildcard, etc.).
+    public var isPlainModifierEligibleSurfaceBus: Bool {
+        layer == 0 &&
+        !isMystery &&
+        lockRemaining == 0 &&
+        !isWildcard &&
+        secondaryColor == nil &&
+        moveDeadline == nil &&
+        linkedGroupID == nil &&
+        requiredUnlockColor == nil &&
+        !isChameleon
     }
 
     public func acceptsColor(_ passengerColor: PassengerColor) -> Bool {

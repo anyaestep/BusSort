@@ -1,20 +1,5 @@
 import Foundation
 
-/// Specifications for a single horizontal asphalt road lane in the parking lot.
-public struct HorizontalRoadSpec: Equatable, Codable, Sendable {
-    public let row: Int
-    public let minCol: Int
-    public let maxCol: Int
-    public let direction: GridDirection
-
-    public init(row: Int, minCol: Int, maxCol: Int, direction: GridDirection) {
-        self.row = row
-        self.minCol = minCol
-        self.maxCol = maxCol
-        self.direction = direction
-    }
-}
-
 /// Distinct parking-lot silhouettes and road topologies inspired by top Car/Bus Loading sorting games
 /// (Bus Mania, Car Jam, Bus Out) using a Sawtooth Difficulty Curve (Tutorial -> Ramp -> Hard Spike -> Breather -> Boss).
 public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
@@ -391,118 +376,6 @@ public enum LevelLayoutArchetype: String, CaseIterable, Codable, Sendable {
             }
         }
     }
-
-    /// Returns the active horizontal road lane segments (`row`, `minCol`, `maxCol`, `direction`) for this archetype.
-    public var horizontalRoads: [HorizontalRoadSpec] {
-        switch self {
-        case .compactPlaza:
-            // Single central road lane between Band 1 and Band 2
-            return [
-                HorizontalRoadSpec(row: 7, minCol: 2, maxCol: 9, direction: .right)
-            ]
-
-        case .twinIslands:
-            // Asymmetric right-wing road on Row 3 + left-wing road on Row 7
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 6, maxCol: 11, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 0, maxCol: 5, direction: .left)
-            ]
-
-        case .steppedPyramid:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 3, maxCol: 8, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 1, maxCol: 10, direction: .left),
-                HorizontalRoadSpec(row: 11, minCol: 2, maxCol: 9, direction: .right)
-            ]
-
-        case .courtyardRing:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 1, maxCol: 10, direction: .right),
-                HorizontalRoadSpec(row: 11, minCol: 1, maxCol: 10, direction: .left)
-            ]
-
-        case .asymmetricTerminal:
-            // Matches reference screenshot: Row 3 road only on right half (cols 6..11), full roads on Rows 7 & 11
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 6, maxCol: 11, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 0, maxCol: 11, direction: .left),
-                HorizontalRoadSpec(row: 11, minCol: 1, maxCol: 10, direction: .right)
-            ]
-
-        case .hourglassVista:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 2, maxCol: 9, direction: .left),
-                HorizontalRoadSpec(row: 7, minCol: 3, maxCol: 8, direction: .right),
-                HorizontalRoadSpec(row: 11, minCol: 2, maxCol: 9, direction: .left)
-            ]
-
-        case .chevronWings:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 5, direction: .left),
-                HorizontalRoadSpec(row: 7, minCol: 1, maxCol: 10, direction: .right),
-                HorizontalRoadSpec(row: 11, minCol: 6, maxCol: 11, direction: .right)
-            ]
-
-        case .tripleAvenues:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 11, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 0, maxCol: 11, direction: .left),
-                HorizontalRoadSpec(row: 11, minCol: 1, maxCol: 10, direction: .right)
-            ]
-
-        case .diamondFortress:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 2, maxCol: 9, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 0, maxCol: 11, direction: .left),
-                HorizontalRoadSpec(row: 11, minCol: 0, maxCol: 11, direction: .right)
-            ]
-
-        case .grandTerminal:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 11, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 0, maxCol: 11, direction: .left),
-                HorizontalRoadSpec(row: 11, minCol: 0, maxCol: 11, direction: .right)
-            ]
-
-        case .spiralCanyon:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 3, maxCol: 11, direction: .left),
-                HorizontalRoadSpec(row: 7, minCol: 4, maxCol: 9, direction: .right),
-                HorizontalRoadSpec(row: 11, minCol: 3, maxCol: 10, direction: .right)
-            ]
-
-        case .twinChasm:
-            return [
-                HorizontalRoadSpec(row: 4, minCol: 0, maxCol: 11, direction: .right),
-                HorizontalRoadSpec(row: 10, minCol: 0, maxCol: 11, direction: .left)
-            ]
-
-        case .pinwheelHub:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 4, maxCol: 10, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 1, maxCol: 10, direction: .left),
-                HorizontalRoadSpec(row: 11, minCol: 1, maxCol: 7, direction: .left)
-            ]
-
-        case .zigzagStaircase:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 7, direction: .right),
-                HorizontalRoadSpec(row: 7, minCol: 2, maxCol: 9, direction: .right),
-                HorizontalRoadSpec(row: 11, minCol: 4, maxCol: 11, direction: .right)
-            ]
-
-        case .archipelago:
-            return [
-                HorizontalRoadSpec(row: 3, minCol: 0, maxCol: 11, direction: .right),
-                HorizontalRoadSpec(row: 11, minCol: 0, maxCol: 11, direction: .left)
-            ]
-
-        case .pierDocks:
-            return [
-                HorizontalRoadSpec(row: 2, minCol: 0, maxCol: 11, direction: .right)
-            ]
-        }
-    }
 }
 
 /// Rotating endgame challenge mutators (Levels 50+) so late levels stay fresh and distinct across hundreds of stages.
@@ -539,18 +412,75 @@ public enum LevelMutator: String, CaseIterable, Codable, Sendable {
     public var summary: String {
         switch self {
         case .tightDocks:
-            return "3-Bay Gauntlet — only 3 regular bays open on this terminal!"
+            return "Only 3 regular bays open on this terminal!"
         case .chameleonFleet:
-            return "Chameleon Fleet — extra buses flip between 2 colors after every move!"
+            return "Extra buses flip between 2 colors after every move!"
         case .phaseCrossroads:
-            return "Phase Crossroads — extra alternating Red/Green gates flip every turn!"
+            return "Extra alternating Red/Green gates flip every turn!"
         case .splitRush:
-            return "Split Coach Rush — heavy front-first 2-color coaches hold bays across waves!"
+            return "Heavy front-first 2-color coaches hold bays across waves!"
         case .bridgeLockdown:
-            return "Bridge Lockdown — extra pressure-plate bridges and color-locked coaches!"
+            return "Extra pressure-plate bridges and color-locked coaches!"
         case .blackoutHunt:
-            return "Blackout Hunt — extra Mystery coaches alongside 3 rare 1-of-1 color hunts!"
+            return "Extra Mystery coaches alongside 3 rare 1-of-1 color hunts!"
         }
+    }
+}
+
+/// Declarative per-level progression budgets derived from `LevelConfig` so threshold formulas
+/// live in one inspectable table instead of being scattered across generator functions.
+public struct LevelFeaturePolicy: Equatable, Sendable {
+    public let staticObstacleTarget: Int
+    public let rareColorSlots: Int
+    public let mysteryBusTarget: Int
+    public let iceLockTarget: Int
+    public let hasWildcardShuttle: Bool
+    public let runwayTarget: Int
+    public let colorBarrierTarget: Int
+    public let vipRiderTarget: Int
+    public let garageTunnelTarget: Int
+    public let splitCoachTarget: Int
+    public let phaseGateTarget: Int
+    public let undergroundBusTarget: Int
+    public let colorLockTarget: Int
+    public let pressureBridgeTarget: Int
+    public let countdownTimerTarget: Int
+    public let tandemPairTarget: Int
+    public let chameleonTarget: Int
+
+    public init(config: LevelConfig) {
+        let lvl = config.levelNumber
+        let mutator = config.levelMutator
+
+        self.staticObstacleTarget = lvl >= 10 ? min(10, 4 + (lvl - 10) / 4) : 0
+        self.rareColorSlots = lvl >= 30 ? 3 : (lvl >= 10 ? 2 : (lvl >= 5 ? 1 : 0))
+        self.mysteryBusTarget = lvl >= 11
+            ? min(mutator == .blackoutHunt ? 12 : 10, (mutator == .blackoutHunt ? 8 : 2) + (lvl - 11))
+            : 0
+        self.iceLockTarget = config.lockedBusCount
+        self.hasWildcardShuttle = lvl >= 12
+        self.runwayTarget = lvl >= 40 ? 2 : (lvl >= 20 ? 1 : 0)
+        self.colorBarrierTarget = lvl >= 22 ? min(3, 1 + (lvl - 22) / 20) : 0
+        self.vipRiderTarget = lvl >= 40 ? 2 : (lvl >= 24 ? 1 : 0)
+        self.garageTunnelTarget = lvl >= 28 ? min(3, 1 + (lvl - 28) / 20) : 0
+        self.splitCoachTarget = (lvl >= 31 || mutator == .splitRush)
+            ? (mutator == .splitRush ? min(7, 5 + lvl / 50) : min(5, 2 + max(0, lvl - 31) / 4))
+            : 0
+        self.phaseGateTarget = (lvl >= 32 || mutator == .phaseCrossroads)
+            ? (mutator == .phaseCrossroads ? 3 : (lvl >= 55 ? 2 : 1))
+            : 0
+        self.undergroundBusTarget = lvl >= 35 ? min(5, 2 + (lvl - 35) / 15) : 0
+        self.colorLockTarget = (lvl >= 36 || mutator == .bridgeLockdown)
+            ? (mutator == .bridgeLockdown ? 3 : (lvl >= 80 ? 2 : 1))
+            : 0
+        self.pressureBridgeTarget = (lvl >= 38 || mutator == .bridgeLockdown)
+            ? (mutator == .bridgeLockdown ? 2 : 1)
+            : 0
+        self.countdownTimerTarget = lvl >= 41 ? min(3, 1 + (lvl - 41) / 5) : 0
+        self.tandemPairTarget = lvl >= 45 ? min(3, 1 + (lvl - 45) / 25) : 0
+        self.chameleonTarget = (lvl >= 45 || mutator == .chameleonFleet)
+            ? (mutator == .chameleonFleet ? min(6, max(4, lvl / 40 + 3)) : min(3, 2 + (lvl - 45) / 35))
+            : 0
     }
 }
 
@@ -597,6 +527,30 @@ public struct LevelConfig: Equatable, Codable, Sendable {
     /// True whenever only a restricted arc (`< 28` slots) at the bottom of the circle can actively board.
     public var hasRestrictedBoardingArc: Bool {
         boardingGateWindow < 28
+    }
+
+    /// Progression feature budgets computed from this configuration.
+    public var featurePolicy: LevelFeaturePolicy {
+        LevelFeaturePolicy(config: self)
+    }
+
+    /// Returns a copy with overridden `allowedCapacities` while preserving every other parameter (including `levelMutator`).
+    public func withAllowedCapacities(_ capacities: [Int]) -> LevelConfig {
+        LevelConfig(
+            levelNumber: levelNumber,
+            layoutArchetype: layoutArchetype,
+            gridRows: gridRows,
+            gridCols: gridCols,
+            holdingBayCount: holdingBayCount,
+            allowedCapacities: capacities,
+            colorCount: colorCount,
+            queueShuffleWindow: queueShuffleWindow,
+            maxColorRunLength: maxColorRunLength,
+            targetFillDensity: targetFillDensity,
+            mysteryBusRatio: mysteryBusRatio,
+            lockedBusCount: lockedBusCount,
+            levelMutator: levelMutator
+        )
     }
 
     public init(

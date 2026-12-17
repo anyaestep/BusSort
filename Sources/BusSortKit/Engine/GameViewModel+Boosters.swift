@@ -286,30 +286,10 @@ extension GameViewModel {
                }) {
                 guard !partner.isLocked, !partner.isColorLocked, emptyRegularBayCount >= 2 else { return false }
                 let pairIDs: Set<UUID> = [b.id, partner.id]
-                return occupancy.inspectExitRay(
-                    for: b,
-                    buses: buses,
-                    barriers: barriers,
-                    phaseGates: phaseGates,
-                    pressureBridges: pressureBridges,
-                    ignoringBusIDs: pairIDs
-                ).canExit &&
-                occupancy.inspectExitRay(
-                    for: partner,
-                    buses: buses,
-                    barriers: barriers,
-                    phaseGates: phaseGates,
-                    pressureBridges: pressureBridges,
-                    ignoringBusIDs: pairIDs
-                ).canExit
+                return inspectExitRay(for: b, using: occupancy, ignoringBusIDs: pairIDs).canExit &&
+                       inspectExitRay(for: partner, using: occupancy, ignoringBusIDs: pairIDs).canExit
             }
-            return occupancy.inspectExitRay(
-                for: b,
-                buses: buses,
-                barriers: barriers,
-                phaseGates: phaseGates,
-                pressureBridges: pressureBridges
-            ).canExit
+            return inspectExitRay(for: b, using: occupancy).canExit
         }
 
         let unblockedBuses = buses.filter(isHintable)
@@ -357,56 +337,37 @@ extension GameViewModel {
 
     // MARK: - Banners & Transient Feedback
 
-    func flashBlockedBarrier(_ barrierID: UUID) {
+    private func flashTransientID(
+        _ keyPath: ReferenceWritableKeyPath<GameViewModel, UUID?>,
+        id: UUID,
+        duration: Double = 0.45
+    ) {
         withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
-            blockedBarrierID = barrierID
+            self[keyPath: keyPath] = id
         }
-        scheduleAfter(seconds: 0.45) { vm in
-            if vm.blockedBarrierID == barrierID {
+        scheduleAfter(seconds: duration) { vm in
+            if vm[keyPath: keyPath] == id {
                 withAnimation(.easeOut(duration: 0.2)) {
-                    vm.blockedBarrierID = nil
+                    vm[keyPath: keyPath] = nil
                 }
             }
         }
+    }
+
+    func flashBlockedBarrier(_ barrierID: UUID) {
+        flashTransientID(\.blockedBarrierID, id: barrierID)
     }
 
     func flashBlockedPhaseGate(_ gateID: UUID) {
-        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
-            blockedPhaseGateID = gateID
-        }
-        scheduleAfter(seconds: 0.45) { vm in
-            if vm.blockedPhaseGateID == gateID {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    vm.blockedPhaseGateID = nil
-                }
-            }
-        }
+        flashTransientID(\.blockedPhaseGateID, id: gateID)
     }
 
     func flashBlockedPressureBridge(_ bridgeID: UUID) {
-        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
-            blockedPressureBridgeID = bridgeID
-        }
-        scheduleAfter(seconds: 0.45) { vm in
-            if vm.blockedPressureBridgeID == bridgeID {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    vm.blockedPressureBridgeID = nil
-                }
-            }
-        }
+        flashTransientID(\.blockedPressureBridgeID, id: bridgeID)
     }
 
     func flashBlockedLinkedGroup(_ groupID: UUID) {
-        withAnimation(.spring(response: 0.2, dampingFraction: 0.45)) {
-            blockedLinkedGroupID = groupID
-        }
-        scheduleAfter(seconds: 0.50) { vm in
-            if vm.blockedLinkedGroupID == groupID {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    vm.blockedLinkedGroupID = nil
-                }
-            }
-        }
+        flashTransientID(\.blockedLinkedGroupID, id: groupID, duration: 0.50)
     }
 
     func showBanner(_ text: String) {

@@ -301,6 +301,7 @@ private struct BusDrivingTransitView: View, Animatable {
                     length: g.busLength,
                     isWildcard: isWildcard,
                     hasAdoptedWildcardColor: hasAdoptedWildcardColor,
+                    isRearCabinLocked: transit.secondaryColor != nil,
                     uprightCounterRotation: .degrees(-angleDeg),
                     style: busVisualStyle
                 )
@@ -346,6 +347,7 @@ private struct BusDrivingTransitView: View, Animatable {
                         length: g.busLength,
                         isWildcard: isWildcard,
                         hasAdoptedWildcardColor: hasAdoptedWildcardColor,
+                        isRearCabinLocked: transit.secondaryColor != nil,
                         uprightCounterRotation: .degrees(-blendedAngleDeg),
                         style: busVisualStyle
                     )
