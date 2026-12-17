@@ -234,7 +234,7 @@ struct LevelAndCapacitySettingsSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Haptics")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
-                        Text("Tactile feedback on taps, loading & departures")
+                        Text("Tactile feedback on taps, boosters & alerts")
                             .font(.system(size: 11.5, weight: .medium, design: .rounded))
                             .foregroundStyle(.secondary)
                     }

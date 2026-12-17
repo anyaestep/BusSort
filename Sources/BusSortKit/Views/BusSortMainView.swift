@@ -805,11 +805,7 @@ struct SensoryFeedbackBridgeView: View {
                 guard isActive, let trigger else { return nil }
                 switch trigger.event {
                 case .busTap:
-                    return .impact(flexibility: .solid, intensity: 0.78)
-                case .passengerBoard:
-                    return .impact(flexibility: .soft, intensity: 0.48)
-                case .busDepart:
-                    return .impact(flexibility: .rigid, intensity: 0.85)
+                    return .impact(weight: .light, intensity: 0.75)
                 case .blocked:
                     return .warning
                 case .booster:

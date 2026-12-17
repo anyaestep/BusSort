@@ -5,8 +5,6 @@ import Observation
 /// Discrete tactile events bridged to iOS 17+ SwiftUI `.sensoryFeedback` on the mounted UI hierarchy.
 public enum HapticEvent: Equatable, Sendable {
     case busTap
-    case passengerBoard
-    case busDepart
     case blocked
     case booster
     case levelWin
@@ -59,8 +57,6 @@ public final class TactileFeedbackEngine {
     private var isAudioSessionConfigured = false
     private var fanfareTasks: [Task<Void, Never>] = []
     private var lastTapHapticTime: TimeInterval = -.infinity
-    private var lastBoardingHapticTime: TimeInterval = -.infinity
-    private var lastDepartHapticTime: TimeInterval = -.infinity
     private var lastAlertHapticTime: TimeInterval = -.infinity
     private var hapticFireCount: Int = 0
     private var hapticSequence: UInt64 = 0
@@ -74,8 +70,6 @@ public final class TactileFeedbackEngine {
 
     public func resetHapticMetricsForTesting() {
         lastTapHapticTime = -.infinity
-        lastBoardingHapticTime = -.infinity
-        lastDepartHapticTime = -.infinity
         lastAlertHapticTime = -.infinity
         hapticFireCount = 0
         hapticSequence = 0
@@ -198,15 +192,13 @@ public final class TactileFeedbackEngine {
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        if stepIndex == 0 {
-            emitHaptic(.passengerBoard, lastTimestamp: &lastBoardingHapticTime, minInterval: 0.35)
-        }
+        // Async boarding waves remain strictly audio-only so haptics never queue or trail past visual loading.
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }
 
     public func playBusDepart() {
-        emitHaptic(.busDepart, lastTimestamp: &lastDepartHapticTime, minInterval: 0.25)
+        // Async departure waves remain strictly audio-only so haptics stay tied to direct user actions.
         playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
     }
 
