@@ -33,8 +33,6 @@ public final class TactileFeedbackEngine {
     private var isAudioSessionConfigured = false
     private var fanfareTasks: [Task<Void, Never>] = []
     private var lastTapHapticTime: TimeInterval = -.infinity
-    private var lastBoardingHapticTime: TimeInterval = -.infinity
-    private var lastDepartHapticTime: TimeInterval = -.infinity
     private var lastAlertHapticTime: TimeInterval = -.infinity
     private var hapticFireCount: Int = 0
 
@@ -47,8 +45,6 @@ public final class TactileFeedbackEngine {
 
     public func resetHapticMetricsForTesting() {
         lastTapHapticTime = -.infinity
-        lastBoardingHapticTime = -.infinity
-        lastDepartHapticTime = -.infinity
         lastAlertHapticTime = -.infinity
         hapticFireCount = 0
     }
@@ -176,23 +172,13 @@ public final class TactileFeedbackEngine {
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        // Fire at most ONE subtle tick when a bus starts loading (stepIndex == 0) with a generous cooldown.
-        // Never fire per-triad impacts in the boarding loop, which backlogs iOS hapticd and trails past visuals.
-        if stepIndex == 0 && consumeHapticBudget(lastTimestamp: &lastBoardingHapticTime, minInterval: 0.60) {
-            #if os(iOS)
-            lightImpact.impactOccurred(intensity: 0.45)
-            #endif
-        }
+        // Audio-only during async boarding waves — no delayed/leftover haptics after user taps.
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }
 
     public func playBusDepart() {
-        if consumeHapticBudget(lastTimestamp: &lastDepartHapticTime, minInterval: 0.40) {
-            #if os(iOS)
-            mediumImpact.impactOccurred(intensity: 0.75)
-            #endif
-        }
+        // Audio-only during async departure waves — keeps haptics strictly tied to immediate user actions.
         playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
     }
 

@@ -2714,7 +2714,7 @@ struct BusSortTests {
         #expect(resized.left != first.left)
     }
 
-    @Test("TactileFeedbackEngine keeps haptics active when speaker is muted, isolates channels, and throttles rapid bursts")
+    @Test("TactileFeedbackEngine fires immediate tap haptics even when muted and emits zero async boarding/departure haptics")
     @MainActor
     func testHapticsThrottlingAndMuteGating() {
         let engine = TactileFeedbackEngine.shared
@@ -2727,7 +2727,7 @@ struct BusSortTests {
             engine.isHapticsEnabled = originalHapticsEnabled
         }
 
-        // 1. Muting speaker audio (isEnabled = false) must NOT disable haptics
+        // 1. Muting speaker audio (isEnabled = false) must NOT disable immediate tap haptics
         engine.isEnabled = false
         engine.isHapticsEnabled = true
         engine.resetHapticMetricsForTesting()
@@ -2735,18 +2735,19 @@ struct BusSortTests {
         #expect(engine.totalHapticsTriggered == 1)
         #expect(!engine.isAudioEngineRunning)
 
-        // 2. Rapid-fire boarding wave (12 triads back-to-back) must coalesce to 1 boarding tick,
-        //    without being swallowed by the prior bus tap, and departure gets its own crisp tick
+        // 2. Async boarding waves and departures must emit ZERO haptics (no delayed/leftover vibrations)
         for step in 0..<12 {
             engine.playPassengerBoard(stepIndex: step)
         }
+        engine.playBusDepart()
+        engine.playBusDepart()
+        #expect(engine.totalHapticsTriggered == 1)
+
+        // 3. Direct alert/blocked feedback fires immediately on its own channel
+        engine.playBlocked()
         #expect(engine.totalHapticsTriggered == 2)
 
-        engine.playBusDepart()
-        engine.playBusDepart() // second departure inside cooldown coalesces
-        #expect(engine.totalHapticsTriggered == 3)
-
-        // 3. Explicitly disabling haptics silences all haptic channels
+        // 4. Explicitly disabling haptics silences all haptic channels
         engine.isHapticsEnabled = false
         engine.resetHapticMetricsForTesting()
         engine.playBusTap()
