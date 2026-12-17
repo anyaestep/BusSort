@@ -329,45 +329,12 @@ public final class GameViewModel {
             + pressureBridges.flatMap { [$0.plateCoord, $0.bridgeCoord] }
     }
 
+    /// Background next-level pregeneration is intentionally disabled on iOS/macOS to avoid
+    /// burning solver CPU cores on high-complexity endgame levels (L200+) during active play.
     func scheduleNextLevelPregenerationIfNeeded() {
-        guard animationsEnabled else { return }
-        let nextLevel = levelConfig.levelNumber + 1
-        let allowedOverride = currentAllowedCapacitiesOverride
-        if let existing = pregeneratedNextLevel,
-           existing.levelNumber == nextLevel,
-           existing.allowedCapacities == allowedOverride {
-            return
-        }
         pregenerationTask?.cancel()
-        let seed = UInt64.random(in: 1...UInt64.max)
-        pregenerationTask = Task { @MainActor [weak self] in
-            // Defer background pregeneration briefly so cold launch and level transitions stay thermally quiet.
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self,
-                  !Task.isCancelled,
-                  self.levelConfig.levelNumber + 1 == nextLevel,
-                  self.currentAllowedCapacitiesOverride == allowedOverride else {
-                return
-            }
-            let generated = await Task.detached(priority: .background) {
-                LevelGenerator.generate(
-                    levelNumber: nextLevel,
-                    customSeed: seed,
-                    allowedCapacitiesOverride: allowedOverride
-                )
-            }.value
-            guard !Task.isCancelled,
-                  self.levelConfig.levelNumber + 1 == nextLevel,
-                  self.currentAllowedCapacitiesOverride == allowedOverride else {
-                return
-            }
-            self.pregeneratedNextLevel = (
-                levelNumber: nextLevel,
-                allowedCapacities: allowedOverride,
-                seed: seed,
-                level: generated
-            )
-        }
+        pregenerationTask = nil
+        pregeneratedNextLevel = nil
     }
 
     public func applyGeneratedLevel(_ generated: GeneratedLevel) {
