@@ -63,6 +63,21 @@ struct ParkingLotBusView: View {
 
         ZStack {
             if activeStyle == .clayExtruded && !isUnderground {
+                // Flat painted ground-contact drop shape avoids ~45 per-bus offscreen Gaussian shadow blurs
+                UnevenRoundedRectangle(
+                    topLeadingRadius: noseCorner,
+                    bottomLeadingRadius: tailCorner,
+                    bottomTrailingRadius: tailCorner,
+                    topTrailingRadius: noseCorner,
+                    style: .continuous
+                )
+                .fill(Color(red: 0.14, green: 0.18, blue: 0.26).opacity(0.14))
+                .frame(width: busThickness + 1.5, height: busLength + 1.5)
+                .rotationEffect(bus.direction.rotationAngle)
+                .frame(width: frameW, height: frameH)
+                .offset(y: skirtDepth + 1.8)
+                .allowsHitTesting(false)
+
                 // Screen-space 2.5D extruded lower skirt applied AFTER rotation so it always projects straight down (+Y)
                 BusExtrudedSkirtView(
                     color: bus.color,
@@ -76,14 +91,9 @@ struct ParkingLotBusView: View {
                 .rotationEffect(bus.direction.rotationAngle)
                 .frame(width: frameW, height: frameH)
                 .offset(y: skirtDepth)
-                .shadow(
-                    color: Color(red: 0.22, green: 0.28, blue: 0.38).opacity(0.14),
-                    radius: 2.2,
-                    x: 0,
-                    y: 2.0
-                )
             }
 
+            let needsBlurShadow = activeStyle != .clayExtruded || isBlocker || isExpired
             UniformBusSpriteView(
                 color: bus.color,
                 secondaryColor: bus.secondaryColor,
@@ -128,15 +138,15 @@ struct ParkingLotBusView: View {
                         .transition(.opacity)
                 }
             }
-            // World-space grounded shadow applied AFTER rotation so shadow always casts straight down (+Y)
+            // World-space grounded shadow applied AFTER rotation (skipped for default .clayExtruded where skirt + flat drop replace blur)
             .shadow(
-                color: groundShadowColor,
-                radius: groundShadowRadius,
+                color: needsBlurShadow ? groundShadowColor : Color.clear,
+                radius: needsBlurShadow ? groundShadowRadius : 0,
                 x: groundShadowX,
                 y: groundShadowY
             )
             .shadow(
-                color: secondaryShadowColor,
+                color: (!isUnderground && activeStyle == .mattePillow) ? secondaryShadowColor : Color.clear,
                 radius: 1.4,
                 x: 0,
                 y: 1.4
@@ -206,8 +216,8 @@ struct PlanterObstacleTileView: View {
 
 /// Renders the perimeter drive lane hugging the lot's occupied bounds, the archetype floor mask with 2.5D slab lip,
 /// and the recessed asphalt stall tiles under each vehicle's footprint.
-struct LotArchitecturalPadView: View {
-    let allBuses: [Bus]
+struct LotArchitecturalPadView: View, Equatable {
+    let stallBounds: [GridCellBounds]
     let extraCoords: [GridCoord]
     let rows: Int
     let cols: Int
@@ -352,8 +362,7 @@ struct LotArchitecturalPadView: View {
                 // Pass 4: Recessed matte asphalt stall footprint for each vehicle (visible underneath as vehicles depart)
                 let inset: CGFloat = 1.4
                 let corner = max(4.0, cellSize * 0.26)
-                for bus in allBuses {
-                    let b = bus.gridBounds
+                for b in stallBounds {
                     let rect = CGRect(
                         x: CGFloat(b.minCol) * cellSize + inset,
                         y: CGFloat(b.minRow) * cellSize + inset,
@@ -377,13 +386,11 @@ struct LotArchitecturalPadView: View {
         var minC = Int.max
         var maxC = Int.min
 
-        for bus in allBuses {
-            for cell in bus.cells {
-                if cell.row < minR { minR = cell.row }
-                if cell.row > maxR { maxR = cell.row }
-                if cell.col < minC { minC = cell.col }
-                if cell.col > maxC { maxC = cell.col }
-            }
+        for b in stallBounds {
+            if b.minRow < minR { minR = b.minRow }
+            if b.maxRow > maxR { maxR = b.maxRow }
+            if b.minCol < minC { minC = b.minCol }
+            if b.maxCol > maxC { maxC = b.maxCol }
         }
         for cell in extraCoords {
             if cell.row < minR { minR = cell.row }

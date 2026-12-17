@@ -4,9 +4,29 @@ extension GameViewModel {
 
     // MARK: - Progress Persistence
 
-    public func saveProgress() {
+    func saveInitialLevelIfEnabled() {
         guard persistenceEnabled else { return }
+        if !animationsEnabled {
+            GameProgressStore.saveInitialLevel(initialGeneratedLevel, key: storageKey, defaults: storageDefaults)
+            return
+        }
+        let levelCopy = initialGeneratedLevel
+        let targetKey = storageKey
+        Task { @MainActor [weak self] in
+            let encoded = await Task.detached(priority: .utility) {
+                levelCopy.flatMap { try? JSONEncoder().encode($0) }
+            }.value
+            guard let self, !Task.isCancelled, self.persistenceEnabled else { return }
+            let fullKey = GameProgressStore.initialLevelKey(for: targetKey)
+            if let encoded {
+                self.storageDefaults.set(encoded, forKey: fullKey)
+            } else {
+                self.storageDefaults.removeObject(forKey: fullKey)
+            }
+        }
+    }
 
+    private func buildSavedGameProgressSnapshot() -> SavedGameProgress {
         var rawBoosters: [String: Int] = [:]
         for (type, count) in boosterCounts {
             rawBoosters[type.rawValue] = count
@@ -58,12 +78,12 @@ extension GameViewModel {
                     totalBoardedPassengers: totalBoardedPassengers,
                     departedBusCount: departedBusCount + extraDeparted,
                     boostersUsedInCurrentLevel: boostersUsedInCurrentLevel,
-                    initialLevel: initialGeneratedLevel
+                    initialLevel: nil
                 )
             }
         }
 
-        let progress = SavedGameProgress(
+        return SavedGameProgress(
             currentLevel: savedCurrentLevel,
             highestUnlockedLevel: max(highestUnlockedLevel, savedCurrentLevel),
             completedLevels: completedLevels,
@@ -76,14 +96,36 @@ extension GameViewModel {
             activeLevel: activeSnapshot,
             busVisualStyle: busVisualStyle
         )
-        GameProgressStore.save(progress, key: storageKey, defaults: storageDefaults)
+    }
+
+    public func saveProgress(immediate: Bool = false) {
+        guard persistenceEnabled else { return }
+
+        if immediate || !animationsEnabled {
+            persistenceTask?.cancel()
+            persistenceTask = nil
+            GameProgressStore.save(buildSavedGameProgressSnapshot(), key: storageKey, defaults: storageDefaults)
+            return
+        }
+
+        persistenceTask?.cancel()
+        persistenceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let latest = self.buildSavedGameProgressSnapshot()
+            let encodedData = await Task.detached(priority: .utility) {
+                try? JSONEncoder().encode(latest)
+            }.value
+            guard !Task.isCancelled, let encodedData else { return }
+            GameProgressStore.saveEncoded(encodedData, key: self.storageKey, defaults: self.storageDefaults)
+        }
     }
 
     func restoreActiveLevel(_ active: SavedActiveLevelState) {
         cancelAllInFlightTasks()
         self.levelConfig = active.config
         self.currentLevelSeed = active.seed
-        self.initialGeneratedLevel = active.initialLevel
+        self.initialGeneratedLevel = active.initialLevel ?? GameProgressStore.loadInitialLevel(key: storageKey, defaults: storageDefaults)
 
         var restoredBuses = active.buses
         var restoredBays = active.holdingBays
@@ -107,6 +149,7 @@ extension GameViewModel {
         self.runways = active.runways ?? []
         self.phaseGates = active.phaseGates ?? []
         self.pressureBridges = active.pressureBridges ?? []
+        self.refreshStaticLotPadGeometry()
         self.holdingBays = restoredBays
         self.tunnels = restoredTunnels
 
@@ -174,9 +217,15 @@ extension GameViewModel {
         } else {
             resolveAllBoardingWavesSynchronously()
         }
+        scheduleNextLevelPregenerationIfNeeded()
     }
 
     public func resetAllProgress() {
+        persistenceTask?.cancel()
+        persistenceTask = nil
+        pregenerationTask?.cancel()
+        pregenerationTask = nil
+        pregeneratedNextLevel = nil
         if persistenceEnabled {
             GameProgressStore.clear(key: storageKey, defaults: storageDefaults)
         }

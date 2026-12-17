@@ -5,7 +5,7 @@ import SwiftUI
 /// - Middle 53.0% height: Parking Lot Grid
 /// - Bottom 10.5% height: 4 Large Chunky Circular 3D Booster Buttons
 public struct BusSortMainView: View {
-    @StateObject private var viewModel: GameViewModel
+    @State private var viewModel: GameViewModel
     @State private var showingLevelSheet = false
     @State private var menuSheetInitialTab: MenuSheetTab = .settings
     @State private var showingGuideSheet = false
@@ -13,7 +13,7 @@ public struct BusSortMainView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     public init(initialLevel: Int? = nil) {
-        _viewModel = StateObject(wrappedValue: GameViewModel(levelNumber: initialLevel))
+        _viewModel = State(initialValue: GameViewModel(levelNumber: initialLevel))
     }
 
     public var body: some View {
@@ -275,7 +275,7 @@ public struct BusSortMainView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .inactive || newPhase == .background {
-                viewModel.saveProgress()
+                viewModel.saveProgress(immediate: true)
                 TactileFeedbackEngine.shared.suspendAudioIfNeeded()
             }
         }

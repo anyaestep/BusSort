@@ -103,25 +103,17 @@ public struct StationQueuesView: View {
                 y: topClearance + availableCircleHeight * 0.50
             )
 
-            // Compute chute samples once per layout geometry outside the 30Hz TimelineView
-            let leftSamples = Self.buildInvertedSideChuteSamples(
+            // Compute (or reuse cached) chute samples once per layout geometry outside Canvas/TimelineView
+            let chuteSamples = Self.cachedSideChuteSamples(
                 width: w,
                 height: h,
                 circleCenter: circleCenter,
                 outerRadius: outerRadius,
                 figureSize: chuteFigureSize,
-                isLeft: true,
                 count: Self.sideChuteVisibleGroups
             )
-            let rightSamples = Self.buildInvertedSideChuteSamples(
-                width: w,
-                height: h,
-                circleCenter: circleCenter,
-                outerRadius: outerRadius,
-                figureSize: chuteFigureSize,
-                isLeft: false,
-                count: Self.sideChuteVisibleGroups
-            )
+            let leftSamples = chuteSamples.left
+            let rightSamples = chuteSamples.right
 
             let isLeftActive = !leftPassengers.isEmpty
             let isRightActive = leftPassengers.isEmpty && !rightPassengers.isEmpty
@@ -144,18 +136,20 @@ public struct StationQueuesView: View {
                     totalWaitingCount: totalWaitingCount
                 )
 
-                // 2. Left & Right Feeder Chute 3-Abreast Rows (static relative to revolving clock)
+                // 2. Left & Right Feeder Chute 3-Abreast Rows (single Canvas per chute instead of 168+ live SwiftUI Views)
                 FeederChutePawnsLayer(
                     passengers: Array(leftPassengers.prefix(Self.sideChuteVisibleGroups)),
                     samples: leftSamples,
                     figureSize: chuteFigureSize
                 )
+                .zIndex(50)
 
                 FeederChutePawnsLayer(
                     passengers: Array(rightPassengers.prefix(Self.sideChuteVisibleGroups)),
                     samples: rightSamples,
                     figureSize: chuteFigureSize
                 )
+                .zIndex(50)
 
                 // 3. Central Revolving Carousel Pawns — isolated inside its own 30Hz TimelineView (paused on Strict Gate levels)
                 RevolvingCarouselPawnsLayer(
@@ -308,9 +302,61 @@ public struct StationQueuesView: View {
         }
     }
 
-    fileprivate struct ChuteSample {
+    struct ChuteSample: Equatable {
         let point: CGPoint
         let normalAngle: Angle
+    }
+
+    private struct ChuteSampleCacheKey: Equatable {
+        let widthHalfPt: Int
+        let heightHalfPt: Int
+        let outerRadiusHalfPt: Int
+        let figureSizeHalfPt: Int
+        let count: Int
+    }
+
+    @MainActor
+    private static var cachedChutes: (key: ChuteSampleCacheKey, left: [ChuteSample], right: [ChuteSample])?
+
+    @MainActor
+    static func cachedSideChuteSamples(
+        width w: CGFloat,
+        height h: CGFloat,
+        circleCenter: CGPoint,
+        outerRadius: CGFloat,
+        figureSize: CGFloat,
+        count: Int
+    ) -> (left: [ChuteSample], right: [ChuteSample]) {
+        let key = ChuteSampleCacheKey(
+            widthHalfPt: Int((w * 2.0).rounded()),
+            heightHalfPt: Int((h * 2.0).rounded()),
+            outerRadiusHalfPt: Int((outerRadius * 2.0).rounded()),
+            figureSizeHalfPt: Int((figureSize * 2.0).rounded()),
+            count: count
+        )
+        if let hit = cachedChutes, hit.key == key {
+            return (hit.left, hit.right)
+        }
+        let left = buildInvertedSideChuteSamples(
+            width: w,
+            height: h,
+            circleCenter: circleCenter,
+            outerRadius: outerRadius,
+            figureSize: figureSize,
+            isLeft: true,
+            count: count
+        )
+        let right = buildInvertedSideChuteSamples(
+            width: w,
+            height: h,
+            circleCenter: circleCenter,
+            outerRadius: outerRadius,
+            figureSize: figureSize,
+            isLeft: false,
+            count: count
+        )
+        cachedChutes = (key: key, left: left, right: right)
+        return (left, right)
     }
 
     fileprivate static func invertedChuteControlPoints(
@@ -549,35 +595,41 @@ private struct PromenadeTroughView: View {
     }
 }
 
-/// Static feeder chute rows positioned along precomputed chute samples.
+/// Single-Canvas feeder chute rows positioned along precomputed chute samples (eliminates ~168 SwiftUI subviews).
 private struct FeederChutePawnsLayer: View {
     let passengers: [Passenger]
     let samples: [StationQueuesView.ChuteSample]
     let figureSize: CGFloat
 
     var body: some View {
-        ForEach(Array(passengers.enumerated().reversed()), id: \.element.id) { idx, passenger in
-            if idx < samples.count {
+        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, _ in
+            let limit = min(passengers.count, samples.count)
+            guard limit > 0 else { return }
+            for idx in stride(from: limit - 1, through: 0, by: -1) {
+                let passenger = passengers[idx]
                 let sample = samples[idx]
-                CutePassengerPawnView(
+                let rad = sample.normalAngle.radians
+                PassengerPawnCanvasRenderer.drawThreeAbreastRow(
+                    in: &context,
+                    center: sample.point,
+                    axisCos: CGFloat(cos(rad)),
+                    axisSin: CGFloat(sin(rad)),
                     color: passenger.color,
-                    size: figureSize,
+                    figureSize: figureSize,
                     isMatchingBay: false,
-                    counterRotation: -sample.normalAngle,
                     isVIPRider: passenger.isVIPRider,
-                    vipMovesRemaining: passenger.vipMovesRemaining
+                    vipMovesRemaining: passenger.vipMovesRemaining,
+                    opacity: 1.0
                 )
-                .rotationEffect(sample.normalAngle)
-                .position(sample.point)
-                .zIndex(Double(100 - idx))
             }
         }
+        .allowsHitTesting(false)
     }
 }
 
 /// Single-Canvas animated carousel ring for `circlePassengers`.
-/// Pauses automatically on Strict Boarding Gate levels, when empty, or when the app is inactive/backgrounded,
-/// eliminating per-frame SwiftUI view-tree rebuilds and offscreen shadow passes for cool, low-energy iOS rendering.
+/// Pauses automatically on Strict Boarding Gate levels, when empty, during Low Power Mode / Reduce Motion,
+/// after 4s of inactivity, or when the app is inactive/backgrounded so iOS displays sleep at 0 Hz when idle.
 private struct RevolvingCarouselPawnsLayer: View {
     let circlePassengers: [Passenger]
     let activeBayColors: Set<PassengerColor>
@@ -589,6 +641,11 @@ private struct RevolvingCarouselPawnsLayer: View {
     let boardingGateWindow: Int
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var isIdlePaused: Bool = false
+    @State private var pausedSince: Date? = nil
+    @State private var accumulatedPausedSeconds: TimeInterval = 0
 
     private struct PositionedRow {
         let passenger: Passenger
@@ -601,12 +658,29 @@ private struct RevolvingCarouselPawnsLayer: View {
         let zOrder: Double
     }
 
+    private var activityToken: Int {
+        var hasher = Hasher()
+        hasher.combine(circlePassengers.count)
+        hasher.combine(circlePassengers.first?.id)
+        hasher.combine(activeBayColors.count)
+        hasher.combine(isFeverMode)
+        hasher.combine(hasStrictBoardingGate)
+        return hasher.finalize()
+    }
+
     var body: some View {
-        let isPaused = hasStrictBoardingGate || circlePassengers.isEmpty || scenePhase != .active
+        let isPaused = hasStrictBoardingGate
+            || circlePassengers.isEmpty
+            || scenePhase != .active
+            || reduceMotion
+            || isLowPowerMode
+            || isIdlePaused
         TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: isPaused)) { timeline in
-            let timeSeconds = timeline.date.timeIntervalSinceReferenceDate
+            let now = timeline.date.timeIntervalSinceReferenceDate
+            let currentPauseDuration = pausedSince.map { timeline.date.timeIntervalSince($0) } ?? 0
+            let effectiveTime = max(0, now - accumulatedPausedSeconds - currentPauseDuration)
             let speedRadiansPerSec = isFeverMode ? 0.44 : 0.24
-            let revolvingAngle = timeSeconds * speedRadiansPerSec
+            let revolvingAngle = effectiveTime * speedRadiansPerSec
             let slotCount = StationQueuesView.revolvingCircleCapacity
             let stepRad = (2.0 * .pi) / Double(slotCount)
 
@@ -640,52 +714,94 @@ private struct RevolvingCarouselPawnsLayer: View {
 
                 rows.sort { $0.zOrder < $1.zOrder }
 
-                let basePawnSize = figureSize * 0.58
                 for row in rows {
-                    let scale: CGFloat = row.matchesBay ? 1.07 : 1.0
-                    let pawnSize = basePawnSize * scale
-                    let pitch = pawnSize * 0.50
-                    let alpha: Double = row.isInBoardingGate ? 1.0 : 0.55
-
-                    var rowContext = context
-                    rowContext.opacity = alpha
-
-                    // Draw outer two pawns first, then center pawn on top
-                    let leftCenter = CGPoint(x: row.px - pitch * row.cosT, y: row.py - pitch * row.sinT)
-                    let rightCenter = CGPoint(x: row.px + pitch * row.cosT, y: row.py + pitch * row.sinT)
-                    let midCenter = CGPoint(x: row.px, y: row.py)
-
-                    Self.drawPawn(
-                        in: &rowContext,
-                        center: leftCenter,
+                    PassengerPawnCanvasRenderer.drawThreeAbreastRow(
+                        in: &context,
+                        center: CGPoint(x: row.px, y: row.py),
+                        axisCos: row.cosT,
+                        axisSin: row.sinT,
                         color: row.passenger.color,
-                        size: pawnSize,
-                        isVIPRider: false,
-                        vipMovesRemaining: nil
-                    )
-                    Self.drawPawn(
-                        in: &rowContext,
-                        center: rightCenter,
-                        color: row.passenger.color,
-                        size: pawnSize,
-                        isVIPRider: false,
-                        vipMovesRemaining: nil
-                    )
-                    Self.drawPawn(
-                        in: &rowContext,
-                        center: midCenter,
-                        color: row.passenger.color,
-                        size: pawnSize,
+                        figureSize: figureSize,
+                        isMatchingBay: row.matchesBay,
                         isVIPRider: row.passenger.isVIPRider,
-                        vipMovesRemaining: row.passenger.vipMovesRemaining
+                        vipMovesRemaining: row.passenger.vipMovesRemaining,
+                        opacity: row.isInBoardingGate ? 1.0 : 0.55
                     )
                 }
             }
             .allowsHitTesting(false)
         }
+        .task(id: activityToken) {
+            if let since = pausedSince {
+                accumulatedPausedSeconds += max(0, Date().timeIntervalSince(since))
+                pausedSince = nil
+            }
+            isIdlePaused = false
+            guard !hasStrictBoardingGate && !circlePassengers.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, !hasStrictBoardingGate, !circlePassengers.isEmpty else { return }
+            pausedSince = Date()
+            isIdlePaused = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    }
+}
+
+/// Shared matte-enamel 3-abreast Canvas renderer used by both the Carousel Ring and the Left/Right Feeder Chutes.
+private enum PassengerPawnCanvasRenderer {
+
+    static func drawThreeAbreastRow(
+        in context: inout GraphicsContext,
+        center: CGPoint,
+        axisCos: CGFloat,
+        axisSin: CGFloat,
+        color: PassengerColor,
+        figureSize: CGFloat,
+        isMatchingBay: Bool,
+        isVIPRider: Bool,
+        vipMovesRemaining: Int?,
+        opacity: Double
+    ) {
+        let basePawnSize = figureSize * 0.58
+        let pawnSize = basePawnSize * (isMatchingBay ? 1.07 : 1.0)
+        let pitch = pawnSize * 0.50
+
+        var rowContext = context
+        rowContext.opacity = opacity
+
+        // Draw outer two pawns first, then center pawn on top
+        let leftCenter = CGPoint(x: center.x - pitch * axisCos, y: center.y - pitch * axisSin)
+        let rightCenter = CGPoint(x: center.x + pitch * axisCos, y: center.y + pitch * axisSin)
+
+        drawPawn(
+            in: &rowContext,
+            center: leftCenter,
+            color: color,
+            size: pawnSize,
+            isVIPRider: false,
+            vipMovesRemaining: nil
+        )
+        drawPawn(
+            in: &rowContext,
+            center: rightCenter,
+            color: color,
+            size: pawnSize,
+            isVIPRider: false,
+            vipMovesRemaining: nil
+        )
+        drawPawn(
+            in: &rowContext,
+            center: center,
+            color: color,
+            size: pawnSize,
+            isVIPRider: isVIPRider,
+            vipMovesRemaining: vipMovesRemaining
+        )
     }
 
-    private static func drawPawn(
+    static func drawPawn(
         in context: inout GraphicsContext,
         center: CGPoint,
         color: PassengerColor,

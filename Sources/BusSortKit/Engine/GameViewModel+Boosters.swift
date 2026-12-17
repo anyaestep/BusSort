@@ -32,7 +32,7 @@ extension GameViewModel {
         } else {
             showBanner("Zen Mode OFF — Standard rules apply on next level.")
         }
-        saveProgress()
+        saveProgress(immediate: true)
     }
 
     // MARK: - Ad-Free Bus Traffic Fever Boosters
@@ -208,6 +208,9 @@ extension GameViewModel {
             turboBayColor: turboBayColor
         )
         undoStack.append(snapshot)
+        if undoStack.count > Self.maxUndoHistoryCount {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoHistoryCount)
+        }
     }
 
     public func undoLastMove() {

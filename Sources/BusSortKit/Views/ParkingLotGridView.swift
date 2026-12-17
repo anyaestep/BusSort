@@ -7,7 +7,7 @@ import SwiftUI
 ///   drawn body covers 100% of those exact cells (zero invisible blocking cells).
 /// - **Blocker Highlight**: Tapping a blocked bus highlights the blocking vehicle directly in the lot.
 public struct ParkingLotGridView: View {
-    @ObservedObject public var viewModel: GameViewModel
+    public var viewModel: GameViewModel
     public let explicitCellSize: CGFloat?
 
     public init(viewModel: GameViewModel, explicitCellSize: CGFloat? = nil) {
@@ -28,21 +28,17 @@ public struct ParkingLotGridView: View {
             let gridHeight = cellSize * CGFloat(rows)
 
             ZStack {
-                // 1. Perimeter Ring Road + Architectural Silhouette Pad (strictly hugging this level's buses)
+                // 1. Perimeter Ring Road + Architectural Silhouette Pad (memoized per level; immune to bus/boarding ticks)
                 LotArchitecturalPadView(
-                    allBuses: viewModel.buses,
-                    extraCoords: viewModel.obstacles
-                        + viewModel.tunnels.map(\.coord)
-                        + viewModel.barriers.map(\.coord)
-                        + viewModel.runways.flatMap(\.cells)
-                        + viewModel.phaseGates.map(\.coord)
-                        + viewModel.pressureBridges.flatMap { [$0.plateCoord, $0.bridgeCoord] },
+                    stallBounds: viewModel.lotStallBounds,
+                    extraCoords: viewModel.lotStaticFeatureCoords,
                     rows: rows,
                     cols: cols,
                     cellSize: cellSize,
                     archetype: viewModel.levelConfig.layoutArchetype,
                     worldTheme: viewModel.worldTheme
                 )
+                .equatable()
                 .frame(width: gridWidth, height: gridHeight)
 
                 // 2. Layered Parking Lot: Underground Deck -> Curbs/Barriers/Gates/Bridges/Tunnels -> Surface Buses -> Linked Tandem Bridges

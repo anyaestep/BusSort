@@ -8,7 +8,7 @@ enum MenuSheetTab: String, CaseIterable, Identifiable {
 
 /// Interactive sheet for jumping to any level and customizing vehicle capacities (3, 9, 18, 27) and visual style.
 struct LevelAndCapacitySettingsSheet: View {
-    @ObservedObject var viewModel: GameViewModel
+    var viewModel: GameViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTab: MenuSheetTab
     @State private var selectedRangeIndex: Int

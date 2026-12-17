@@ -137,6 +137,10 @@ public enum GameProgressStore {
     public static let defaultKey = "com.anya.BusSorting.savedProgress.v2"
     private static let legacyV1Key = "com.anya.BusSorting.savedProgress.v1"
 
+    public static func initialLevelKey(for storageKey: String) -> String {
+        "\(storageKey).initialLevel"
+    }
+
     public static func load(
         key: String = defaultKey,
         defaults: UserDefaults = .standard
@@ -165,10 +169,40 @@ public enum GameProgressStore {
         defaults.set(data, forKey: key)
     }
 
+    public static func saveEncoded(
+        _ data: Data,
+        key: String = defaultKey,
+        defaults: UserDefaults = .standard
+    ) {
+        defaults.set(data, forKey: key)
+    }
+
+    public static func saveInitialLevel(
+        _ level: GeneratedLevel?,
+        key: String = defaultKey,
+        defaults: UserDefaults = .standard
+    ) {
+        let levelKey = initialLevelKey(for: key)
+        guard let level, let data = try? JSONEncoder().encode(level) else {
+            defaults.removeObject(forKey: levelKey)
+            return
+        }
+        defaults.set(data, forKey: levelKey)
+    }
+
+    public static func loadInitialLevel(
+        key: String = defaultKey,
+        defaults: UserDefaults = .standard
+    ) -> GeneratedLevel? {
+        guard let data = defaults.data(forKey: initialLevelKey(for: key)) else { return nil }
+        return try? JSONDecoder().decode(GeneratedLevel.self, from: data)
+    }
+
     public static func clear(
         key: String = defaultKey,
         defaults: UserDefaults = .standard
     ) {
         defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: initialLevelKey(for: key))
     }
 }

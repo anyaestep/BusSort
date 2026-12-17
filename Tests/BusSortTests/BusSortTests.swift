@@ -1488,12 +1488,25 @@ struct BusSortTests {
 
         // Zero continuous repeatForever animations keeps ProMotion from locking at 120Hz while idle
         #expect(repeatForeverHits.isEmpty, "Found forbidden repeatForever animations: \(repeatForeverHits)")
-        // Only the single isolated carousel Canvas may use TimelineView, and it must pause when inactive
+        // Only the single isolated carousel Canvas may use TimelineView, and it must pause when inactive,
+        // during Low Power Mode, during Reduce Motion, and after inactivity
         #expect(timelineViewCount == 1)
         #expect(stationQueuesSource.contains("Canvas("))
+        #expect(stationQueuesSource.components(separatedBy: "Canvas(").count - 1 >= 2)
         #expect(stationQueuesSource.contains("scenePhase != .active"))
+        #expect(stationQueuesSource.contains("isLowPowerModeEnabled"))
+        #expect(stationQueuesSource.contains("accessibilityReduceMotion"))
         #expect(!stationQueuesSource.contains("1.0 / 30.0"))
         #expect(!stationQueuesSource.contains("1.0 / 60.0"))
+
+        let gameVMURL = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/BusSortKit/Engine/GameViewModel.swift")
+        let gameVMSource = try String(contentsOf: gameVMURL, encoding: .utf8)
+        #expect(gameVMSource.contains("@Observable"))
+        #expect(!gameVMSource.contains("ObservableObject"))
     }
 
     @Test("TactileFeedbackEngine suspends AVAudioEngine when muted or suspended so audio DSP never idles awake")
@@ -2549,5 +2562,149 @@ struct BusSortTests {
 
         engine.suspendAudioIfNeeded()
         #expect(!engine.isAudioEngineRunning)
+    }
+
+    @Test("Undo history caps cleanly at GameViewModel.maxUndoHistoryCount while preserving recent undo recovery")
+    @MainActor
+    func testUndoStackCapsHistoryAtMaxUndoHistoryCount() {
+        var buses: [Bus] = []
+        var passengers: [Passenger] = []
+        for idx in 0..<25 {
+            let rowGroup = idx / 13
+            let row = rowGroup * 4 + 1
+            let col = idx % 13
+            let dir: GridDirection = rowGroup == 0 ? .up : .down
+            buses.append(
+                Bus(
+                    color: .crimson,
+                    capacity: 3,
+                    direction: dir,
+                    cells: [GridCoord(row: row, col: col), GridCoord(row: row + 1, col: col)]
+                )
+            )
+            passengers.append(Passenger(color: .crimson, queueIndex: -1, circleSlot: idx))
+        }
+        let config = LevelConfig(
+            levelNumber: 1,
+            gridRows: 16,
+            gridCols: 16,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 2,
+            targetFillDensity: 0.4
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: buses,
+            circlePassengers: passengers,
+            queues: [[], []],
+            solutionOrder: buses.map(\.id)
+        )
+
+        let vm = GameViewModel(levelNumber: 1, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Dispatch 24 of 25 buses so the game remains .playing while exercising > maxUndoHistoryCount pushes
+        for idx in 0..<24 {
+            #expect(vm.tapBus(buses[idx].id) == true)
+        }
+        #expect(vm.status == .playing)
+        #expect(vm.undoStack.count == GameViewModel.maxUndoHistoryCount)
+        #expect(vm.canUndo == true)
+
+        vm.activateBooster(.undoTow)
+        #expect(vm.bus(for: buses[23].id)?.state == .inLot)
+        #expect(vm.undoStack.count == GameViewModel.maxUndoHistoryCount - 1)
+    }
+
+    @Test("Persistence separates initialLevel from per-move snapshots and supports immediate flush")
+    @MainActor
+    func testPersistenceSeparatesInitialLevelAndImmediateFlushWorks() throws {
+        let suiteName = "BusSortTest.PerfSave.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storageKey = "test.perf.save"
+
+        let vm = GameViewModel(
+            levelNumber: nil,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        vm.loadLevel(5, customSeed: 5555)
+
+        let storedInitial = GameProgressStore.loadInitialLevel(key: storageKey, defaults: defaults)
+        #expect(storedInitial?.config.levelNumber == 5)
+        let savedActive = GameProgressStore.load(key: storageKey, defaults: defaults)?.activeLevel
+        #expect(savedActive != nil)
+        #expect(savedActive?.initialLevel == nil)
+
+        // Dispatch one bus so live board differs from initial board
+        if let firstBusID = storedInitial?.solutionOrder.first {
+            #expect(vm.tapBus(firstBusID) == true)
+        }
+
+        // Restore into a brand-new GameViewModel and verify restartLevel() restores the initial board
+        let restored = GameViewModel(
+            levelNumber: nil,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        #expect(restored.levelConfig.levelNumber == 5)
+        restored.restartLevel()
+        #expect(restored.departedBusCount == 0)
+        #expect(restored.totalBoardedPassengers == 0)
+
+        // Immediate flush check with animationsEnabled = true
+        let animatedSuiteName = "BusSortTest.PerfSaveAnim.\(UUID().uuidString)"
+        let animDefaults = try #require(UserDefaults(suiteName: animatedSuiteName))
+        defer { animDefaults.removePersistentDomain(forName: animatedSuiteName) }
+        let animVM = GameViewModel(
+            levelNumber: nil,
+            animationsEnabled: true,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: animDefaults
+        )
+        animVM.setZenMode(true)
+        let flushed = GameProgressStore.load(key: storageKey, defaults: animDefaults)
+        #expect(flushed?.isZenMode == true)
+    }
+
+    @Test("StationQueuesView side-chute cache returns identical geometry for matching dimensions and updates on resize")
+    @MainActor
+    func testChuteSampleCacheReusesGeometryDeterministically() {
+        let first = StationQueuesView.cachedSideChuteSamples(
+            width: 390,
+            height: 180,
+            circleCenter: CGPoint(x: 195, y: 105),
+            outerRadius: 72,
+            figureSize: 28,
+            count: 28
+        )
+        let second = StationQueuesView.cachedSideChuteSamples(
+            width: 390,
+            height: 180,
+            circleCenter: CGPoint(x: 195, y: 105),
+            outerRadius: 72,
+            figureSize: 28,
+            count: 28
+        )
+        #expect(!first.left.isEmpty)
+        #expect(first.left == second.left)
+        #expect(first.right == second.right)
+
+        let resized = StationQueuesView.cachedSideChuteSamples(
+            width: 430,
+            height: 190,
+            circleCenter: CGPoint(x: 215, y: 110),
+            outerRadius: 76,
+            figureSize: 30,
+            count: 28
+        )
+        #expect(resized.left != first.left)
     }
 }

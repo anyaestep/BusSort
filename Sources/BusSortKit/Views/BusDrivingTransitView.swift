@@ -110,9 +110,10 @@ struct BusDrivingTransitHostView: View {
     var busVisualStyle: BusVisualStyle = .clayExtruded
 
     @State private var progress: CGFloat = 0.0
+    @State private var cachedGeometry: TransitRenderGeometry? = nil
 
     var body: some View {
-        let geometry = computeTransitGeometry()
+        let geometry = cachedGeometry ?? computeTransitGeometry()
         BusDrivingTransitView(
             transit: transit,
             geometry: geometry,
@@ -123,6 +124,9 @@ struct BusDrivingTransitHostView: View {
             progress: progress
         )
         .onAppear {
+            if cachedGeometry == nil {
+                cachedGeometry = computeTransitGeometry()
+            }
             withAnimation(.easeInOut(duration: transit.duration)) {
                 progress = 1.0
             }

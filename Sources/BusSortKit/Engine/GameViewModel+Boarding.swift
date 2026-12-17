@@ -389,7 +389,7 @@ extension GameViewModel {
                 TactileFeedbackEngine.shared.playLevelWin()
             }
             status = .won
-            saveProgress()
+            saveProgress(immediate: true)
             return
         }
 

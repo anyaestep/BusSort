@@ -1,6 +1,6 @@
 import Foundation
 import SwiftUI
-import Combine
+import Observation
 
 /// Main observable controller managing the Anya's Bus Sorting game loop:
 /// - 16x16+ parking lot grid
@@ -9,67 +9,70 @@ import Combine
 ///   2) Left Queue (`queues[0]`) loads SECOND until empty
 ///   3) Right Queue (`queues[1]`) loads THIRD until empty
 @MainActor
-public final class GameViewModel: ObservableObject {
+@Observable
+public final class GameViewModel {
 
     /// Number of 3-abreast rows that fit in the central revolving circle (`28` rows = `84` people).
     public static let revolvingCircleGroupCapacity: Int = 28
+    /// Maximum undo snapshots retained in memory per level to bound peak memory footprint.
+    public static let maxUndoHistoryCount: Int = 20
 
-    // MARK: - Published State
+    // MARK: - Observable State (Fine-Grained Observation Tracking)
 
-    @Published public internal(set) var levelConfig: LevelConfig
-    @Published public internal(set) var buses: [Bus] = []
-    @Published public internal(set) var holdingBays: [UUID?] = []
+    public internal(set) var levelConfig: LevelConfig
+    public internal(set) var buses: [Bus] = []
+    public internal(set) var holdingBays: [UUID?] = []
     /// Passengers inside the central revolving circle (loaded FIRST before either side queue!).
-    @Published public internal(set) var circlePassengers: [Passenger] = []
+    public internal(set) var circlePassengers: [Passenger] = []
     /// 2 Passenger Side Queues: `queues[0]` = Left Queue (loads after circle is empty), `queues[1]` = Right Queue (loads after Left Queue is empty).
-    @Published public internal(set) var queues: [[Passenger]] = [[], []]
-    @Published public internal(set) var status: GameStatus = .playing
+    public internal(set) var queues: [[Passenger]] = [[], []]
+    public internal(set) var status: GameStatus = .playing
 
     // MARK: - Bus Traffic Fever Economy & Combo State (100% Ad-Free)
 
-    @Published public internal(set) var coins: Int = 250
-    @Published public internal(set) var boosterCounts: [BoosterType: Int] = [
+    public internal(set) var coins: Int = 250
+    public internal(set) var boosterCounts: [BoosterType: Int] = [
         .undoTow: 2,
         .vipAirlift: 2,
         .sortQueues: 2,
         .extraBay: 3
     ]
-    @Published public internal(set) var isVIPAirliftModeActive: Bool = false
-    @Published public internal(set) var comboStreak: Int = 0
-    @Published public internal(set) var departureChainCount: Int = 0
-    @Published public internal(set) var feverProgress: Double = 0.0
-    @Published public internal(set) var isFeverMode: Bool = false
-    @Published public internal(set) var statusBannerMessage: String?
+    public internal(set) var isVIPAirliftModeActive: Bool = false
+    public internal(set) var comboStreak: Int = 0
+    public internal(set) var departureChainCount: Int = 0
+    public internal(set) var feverProgress: Double = 0.0
+    public internal(set) var isFeverMode: Bool = false
+    public internal(set) var statusBannerMessage: String?
 
     /// Visual feedback states
-    @Published public internal(set) var blockedBusID: UUID?
-    @Published public internal(set) var blockerBusID: UUID?
-    @Published public internal(set) var hintedBusID: UUID?
-    @Published public internal(set) var expiredBusID: UUID?
-    @Published public internal(set) var activeBoardingEvents: [BoardingAnimationEvent] = []
-    @Published public internal(set) var activeBusTransits: [ActiveBusTransit] = []
-    @Published public internal(set) var floatingCoinRewards: [FloatingCoinReward] = []
-    @Published public var isZenMode: Bool = false
-    @Published public internal(set) var totalPassengersInLevel: Int = 0
-    @Published public internal(set) var totalBoardedPassengers: Int = 0
-    @Published public internal(set) var departedBusCount: Int = 0
-    @Published public internal(set) var highestUnlockedLevel: Int = 1
-    @Published public internal(set) var completedLevels: Set<Int> = []
-    @Published public internal(set) var levelStars: [Int: Int] = [:]
-    @Published public internal(set) var boostersUsedInCurrentLevel: Int = 0
-    @Published public internal(set) var lastEarnedStars: Int = 3
-    @Published public var isSoundEnabled: Bool = true {
+    public internal(set) var blockedBusID: UUID?
+    public internal(set) var blockerBusID: UUID?
+    public internal(set) var hintedBusID: UUID?
+    public internal(set) var expiredBusID: UUID?
+    public internal(set) var activeBoardingEvents: [BoardingAnimationEvent] = []
+    public internal(set) var activeBusTransits: [ActiveBusTransit] = []
+    public internal(set) var floatingCoinRewards: [FloatingCoinReward] = []
+    public var isZenMode: Bool = false
+    public internal(set) var totalPassengersInLevel: Int = 0
+    public internal(set) var totalBoardedPassengers: Int = 0
+    public internal(set) var departedBusCount: Int = 0
+    public internal(set) var highestUnlockedLevel: Int = 1
+    public internal(set) var completedLevels: Set<Int> = []
+    public internal(set) var levelStars: [Int: Int] = [:]
+    public internal(set) var boostersUsedInCurrentLevel: Int = 0
+    public internal(set) var lastEarnedStars: Int = 3
+    public var isSoundEnabled: Bool = true {
         didSet {
             TactileFeedbackEngine.shared.isEnabled = isSoundEnabled
             if isInitialized {
-                saveProgress()
+                saveProgress(immediate: true)
             }
         }
     }
-    @Published public var busVisualStyle: BusVisualStyle = .clayExtruded {
+    public var busVisualStyle: BusVisualStyle = .clayExtruded {
         didSet {
             if isInitialized {
-                saveProgress()
+                saveProgress(immediate: true)
             }
         }
     }
@@ -85,49 +88,64 @@ public final class GameViewModel: ObservableObject {
         return regular.filter { $0 == nil }.count == 1
     }
 
-    @Published public internal(set) var obstacles: [GridCoord] = []
-    @Published public internal(set) var tunnels: [GarageTunnel] = []
-    @Published public internal(set) var barriers: [ColorBarrier] = []
-    @Published public internal(set) var runways: [MovingRunway] = []
-    @Published public internal(set) var phaseGates: [PhaseGate] = []
-    @Published public internal(set) var pressureBridges: [PressureBridge] = []
-    @Published public internal(set) var turboBayIndex: Int? = nil
-    @Published public internal(set) var turboBayColor: PassengerColor? = nil
-    @Published public internal(set) var blockedBarrierID: UUID? = nil
-    @Published public internal(set) var blockedPhaseGateID: UUID? = nil
-    @Published public internal(set) var blockedPressureBridgeID: UUID? = nil
-    @Published public internal(set) var blockedLinkedGroupID: UUID? = nil
-    @Published public internal(set) var recentlySurfacedBusIDs: Set<UUID> = []
-    @Published public internal(set) var recentlySpawnedTunnelIDs: Set<UUID> = []
+    public internal(set) var obstacles: [GridCoord] = []
+    public internal(set) var tunnels: [GarageTunnel] = []
+    public internal(set) var barriers: [ColorBarrier] = []
+    public internal(set) var runways: [MovingRunway] = []
+    public internal(set) var phaseGates: [PhaseGate] = []
+    public internal(set) var pressureBridges: [PressureBridge] = []
+    /// Static per-level footprints for `LotArchitecturalPadView` so dynamic bus/boarding updates never redraw the background pad.
+    public internal(set) var lotStallBounds: [GridCellBounds] = []
+    public internal(set) var lotStaticFeatureCoords: [GridCoord] = []
+    public internal(set) var turboBayIndex: Int? = nil
+    public internal(set) var turboBayColor: PassengerColor? = nil
+    public internal(set) var blockedBarrierID: UUID? = nil
+    public internal(set) var blockedPhaseGateID: UUID? = nil
+    public internal(set) var blockedPressureBridgeID: UUID? = nil
+    public internal(set) var blockedLinkedGroupID: UUID? = nil
+    public internal(set) var recentlySurfacedBusIDs: Set<UUID> = []
+    public internal(set) var recentlySpawnedTunnelIDs: Set<UUID> = []
 
     /// Optional custom capacity filter
-    @Published public var customCapacityFilter: Set<Int> = Set(Bus.allValidCapacities) {
+    public var customCapacityFilter: Set<Int> = Set(Bus.allValidCapacities) {
         didSet {
             if isInitialized {
-                saveProgress()
+                pregenerationTask?.cancel()
+                pregenerationTask = nil
+                pregeneratedNextLevel = nil
+                saveProgress(immediate: true)
+                scheduleNextLevelPregenerationIfNeeded()
             }
         }
     }
 
     // MARK: - Internal Engine State
 
-    var solutionOrder: [UUID] = []
-    var currentLevelSeed: UInt64 = 1
-    var initialGeneratedLevel: GeneratedLevel?
-    var undoStack: [GameSnapshot] = []
-    @Published public internal(set) var isProcessingWave: Bool = false
-    var needsAdditionalBoardingPass: Bool = false
-    var pendingVIPRiderTicks: Int = 0
-    var boardingTask: Task<Void, Never>?
-    var transitTasks: [UUID: Task<Void, Never>] = [:]
-    var sessionGenerationID: UUID = UUID()
-    var isInitialized: Bool = false
-    var levelWinRewardClaimed: Bool = false
-    public var animationsEnabled: Bool = true
-    public let persistenceEnabled: Bool
-    let storageKey: String
-    let storageDefaults: UserDefaults
-    var busIndexByID: [UUID: Int] = [:]
+    @ObservationIgnored var solutionOrder: [UUID] = []
+    @ObservationIgnored var currentLevelSeed: UInt64 = 1
+    @ObservationIgnored var initialGeneratedLevel: GeneratedLevel?
+    public internal(set) var undoStack: [GameSnapshot] = []
+    public internal(set) var isProcessingWave: Bool = false
+    @ObservationIgnored var needsAdditionalBoardingPass: Bool = false
+    @ObservationIgnored var pendingVIPRiderTicks: Int = 0
+    @ObservationIgnored var boardingTask: Task<Void, Never>?
+    @ObservationIgnored var transitTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var persistenceTask: Task<Void, Never>?
+    @ObservationIgnored var pregeneratedNextLevel: (levelNumber: Int, allowedCapacities: [Int]?, seed: UInt64, level: GeneratedLevel)?
+    @ObservationIgnored var pregenerationTask: Task<Void, Never>?
+    @ObservationIgnored var sessionGenerationID: UUID = UUID()
+    @ObservationIgnored var isInitialized: Bool = false
+    @ObservationIgnored var levelWinRewardClaimed: Bool = false
+    @ObservationIgnored public var animationsEnabled: Bool = true
+    @ObservationIgnored public let persistenceEnabled: Bool
+    @ObservationIgnored let storageKey: String
+    @ObservationIgnored let storageDefaults: UserDefaults
+    @ObservationIgnored var busIndexByID: [UUID: Int] = [:]
+
+    var currentAllowedCapacitiesOverride: [Int]? {
+        let hasCustomFilter = !customCapacityFilter.isEmpty && customCapacityFilter.count < Bus.allValidCapacities.count
+        return hasCustomFilter ? Array(customCapacityFilter).sorted() : nil
+    }
 
     // MARK: - Initialization
 
@@ -187,7 +205,7 @@ public final class GameViewModel: ObservableObject {
         }
 
         self.isInitialized = true
-        saveProgress()
+        saveProgress(immediate: true)
     }
 
     // MARK: - Task & Index Management
@@ -268,16 +286,81 @@ public final class GameViewModel: ObservableObject {
     // MARK: - Level Loading
 
     public func loadLevel(_ levelNumber: Int, customSeed: UInt64? = nil) {
+        let targetLevel = max(1, levelNumber)
+        let allowedOverride = currentAllowedCapacitiesOverride
+        if customSeed == nil,
+           let cached = pregeneratedNextLevel,
+           cached.levelNumber == targetLevel,
+           cached.allowedCapacities == allowedOverride {
+            self.currentLevelSeed = cached.seed
+            self.pregeneratedNextLevel = nil
+            applyGeneratedLevel(cached.level)
+            return
+        }
+
         let seedToUse = customSeed ?? UInt64.random(in: 1...UInt64.max)
         self.currentLevelSeed = seedToUse
-        let hasCustomFilter = !customCapacityFilter.isEmpty && customCapacityFilter.count < Bus.allValidCapacities.count
-        let allowedOverride = hasCustomFilter ? Array(customCapacityFilter).sorted() : nil
         let generated = LevelGenerator.generate(
-            levelNumber: max(1, levelNumber),
+            levelNumber: targetLevel,
             customSeed: seedToUse,
             allowedCapacitiesOverride: allowedOverride
         )
         applyGeneratedLevel(generated)
+    }
+
+    func refreshStaticLotPadGeometry() {
+        let baselineBuses = (initialGeneratedLevel?.buses ?? buses)
+        let queuedBuses = (initialGeneratedLevel?.tunnels ?? tunnels).flatMap(\.queuedBuses)
+        var seen = Set<GridCellBounds>()
+        var bounds: [GridCellBounds] = []
+        bounds.reserveCapacity(baselineBuses.count + queuedBuses.count)
+        for bus in baselineBuses + queuedBuses {
+            let entry = GridCellBounds(cells: bus.cells)
+            if seen.insert(entry).inserted {
+                bounds.append(entry)
+            }
+        }
+        self.lotStallBounds = bounds
+        self.lotStaticFeatureCoords = obstacles
+            + tunnels.map(\.coord)
+            + barriers.map(\.coord)
+            + runways.flatMap(\.cells)
+            + phaseGates.map(\.coord)
+            + pressureBridges.flatMap { [$0.plateCoord, $0.bridgeCoord] }
+    }
+
+    func scheduleNextLevelPregenerationIfNeeded() {
+        guard animationsEnabled else { return }
+        let nextLevel = levelConfig.levelNumber + 1
+        let allowedOverride = currentAllowedCapacitiesOverride
+        if let existing = pregeneratedNextLevel,
+           existing.levelNumber == nextLevel,
+           existing.allowedCapacities == allowedOverride {
+            return
+        }
+        pregenerationTask?.cancel()
+        let seed = UInt64.random(in: 1...UInt64.max)
+        pregenerationTask = Task { @MainActor [weak self] in
+            let generated = await Task.detached(priority: .utility) {
+                LevelGenerator.generate(
+                    levelNumber: nextLevel,
+                    customSeed: seed,
+                    allowedCapacitiesOverride: allowedOverride
+                )
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  self.levelConfig.levelNumber + 1 == nextLevel,
+                  self.currentAllowedCapacitiesOverride == allowedOverride else {
+                return
+            }
+            self.pregeneratedNextLevel = (
+                levelNumber: nextLevel,
+                allowedCapacities: allowedOverride,
+                seed: seed,
+                level: generated
+            )
+        }
     }
 
     public func applyGeneratedLevel(_ generated: GeneratedLevel) {
@@ -301,6 +384,7 @@ public final class GameViewModel: ObservableObject {
         self.runways = generated.runways
         self.phaseGates = generated.phaseGates
         self.pressureBridges = generated.pressureBridges
+        self.refreshStaticLotPadGeometry()
         self.holdingBays = Array(repeating: nil, count: bayCount)
 
         var rawQueues = normalizedTwoQueues(generated.queues)
@@ -354,7 +438,9 @@ public final class GameViewModel: ObservableObject {
         self.highestUnlockedLevel = max(highestUnlockedLevel, generated.config.levelNumber)
 
         revealEligibleMysteryBuses(vacatedCells: [])
-        saveProgress()
+        saveInitialLevelIfEnabled()
+        saveProgress(immediate: !animationsEnabled)
+        scheduleNextLevelPregenerationIfNeeded()
     }
 
     public func restartLevel() {
@@ -736,7 +822,7 @@ public final class GameViewModel: ObservableObject {
                 reason: .countdownExpired,
                 message: "⏱ A rush-hour countdown bus hit 0! Dispatch countdown buses before their timer expires."
             )
-            saveProgress()
+            saveProgress(immediate: true)
             return
         }
 
@@ -797,7 +883,6 @@ public final class GameViewModel: ObservableObject {
             if tickVIPRider {
                 self.pendingVIPRiderTicks += 1
             }
-            self.saveProgress()
             self.scheduleBoardingWaves()
         }
     }

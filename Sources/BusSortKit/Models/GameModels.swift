@@ -98,6 +98,29 @@ public struct GridCoord: Hashable, Codable, Sendable {
     }
 }
 
+/// Lightweight rectangular cell bounds used to memoize static lot stall footprints without tracking mutable `Bus` state.
+public struct GridCellBounds: Equatable, Hashable, Sendable {
+    public let minRow: Int
+    public let maxRow: Int
+    public let minCol: Int
+    public let maxCol: Int
+
+    public init(minRow: Int, maxRow: Int, minCol: Int, maxCol: Int) {
+        self.minRow = minRow
+        self.maxRow = maxRow
+        self.minCol = minCol
+        self.maxCol = maxCol
+    }
+
+    public init(cells: [GridCoord]) {
+        let b = GridCoord.bounds(of: cells)
+        self.minRow = b.minRow
+        self.maxRow = b.maxRow
+        self.minCol = b.minCol
+        self.maxCol = b.maxCol
+    }
+}
+
 /// Lifecycle state of a bus.
 public enum BusState: Equatable, Codable, Sendable {
     case inLot
