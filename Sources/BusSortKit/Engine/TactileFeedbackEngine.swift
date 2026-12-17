@@ -167,21 +167,20 @@ public final class TactileFeedbackEngine {
     }
 
     public func playBusTap() {
-        if consumeHapticBudget(lastTimestamp: &lastTapHapticTime, minInterval: 0.04) {
+        if consumeHapticBudget(lastTimestamp: &lastTapHapticTime, minInterval: 0.08) {
             #if os(iOS)
-            lightImpact.impactOccurred(intensity: 0.75)
-            lightImpact.prepare()
+            lightImpact.impactOccurred(intensity: 0.70)
             #endif
         }
         playTone(frequencies: [392.0, 523.25], duration: 0.075, amplitude: 0.16, harmonicMix: 0.12)
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        // Synchronized 1:1 with each visual boarding step (105-140ms) while still preventing burst stacking.
-        if consumeHapticBudget(lastTimestamp: &lastBoardingHapticTime, minInterval: 0.10) {
+        // Fire at most ONE subtle tick when a bus starts loading (stepIndex == 0) with a generous cooldown.
+        // Never fire per-triad impacts in the boarding loop, which backlogs iOS hapticd and trails past visuals.
+        if stepIndex == 0 && consumeHapticBudget(lastTimestamp: &lastBoardingHapticTime, minInterval: 0.60) {
             #if os(iOS)
             lightImpact.impactOccurred(intensity: 0.45)
-            lightImpact.prepare()
             #endif
         }
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
@@ -189,10 +188,9 @@ public final class TactileFeedbackEngine {
     }
 
     public func playBusDepart() {
-        if consumeHapticBudget(lastTimestamp: &lastDepartHapticTime, minInterval: 0.20) {
+        if consumeHapticBudget(lastTimestamp: &lastDepartHapticTime, minInterval: 0.40) {
             #if os(iOS)
             mediumImpact.impactOccurred(intensity: 0.75)
-            mediumImpact.prepare()
             #endif
         }
         playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
