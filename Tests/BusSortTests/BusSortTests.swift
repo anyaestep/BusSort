@@ -1466,6 +1466,7 @@ struct BusSortTests {
         #expect(!viewFiles.isEmpty)
 
         var repeatForeverHits: [String] = []
+        var randomHasherHits: [String] = []
         var timelineViewCount = 0
         var stationQueuesSource = ""
 
@@ -1480,6 +1481,9 @@ struct BusSortTests {
                 if trimmed.contains("repeatForever") {
                     repeatForeverHits.append("\(fileURL.lastPathComponent):\(lineIndex + 1)")
                 }
+                if trimmed.contains("Hasher()") {
+                    randomHasherHits.append("\(fileURL.lastPathComponent):\(lineIndex + 1)")
+                }
                 if trimmed.contains("TimelineView(") {
                     timelineViewCount += 1
                 }
@@ -1488,6 +1492,8 @@ struct BusSortTests {
 
         // Zero continuous repeatForever animations keeps ProMotion from locking at 120Hz while idle
         #expect(repeatForeverHits.isEmpty, "Found forbidden repeatForever animations: \(repeatForeverHits)")
+        // Swift Hasher() uses a random seed per invocation; using it in SwiftUI views causes infinite .task(id:) render loops
+        #expect(randomHasherHits.isEmpty, "Found forbidden non-deterministic Hasher() in Views: \(randomHasherHits)")
         // Only the single isolated carousel Canvas may use TimelineView, and it must pause when inactive,
         // during Low Power Mode, during Reduce Motion, and after inactivity
         #expect(timelineViewCount == 1)
@@ -2706,5 +2712,43 @@ struct BusSortTests {
             count: 28
         )
         #expect(resized.left != first.left)
+    }
+
+    @Test("TactileFeedbackEngine rate-limits rapid boarding/departure haptics and silences haptics when disabled")
+    @MainActor
+    func testHapticsThrottlingAndMuteGating() {
+        let engine = TactileFeedbackEngine.shared
+        let originalEnabled = engine.isEnabled
+        defer {
+            engine.suspendAudioIfNeeded()
+            engine.resetHapticMetricsForTesting()
+            engine.isEnabled = originalEnabled
+        }
+
+        // 1. Muted engine must trigger zero haptics across all feedback events
+        engine.isEnabled = false
+        engine.resetHapticMetricsForTesting()
+        engine.playBusTap()
+        engine.playPassengerBoard(stepIndex: 0)
+        engine.playBusDepart()
+        engine.playBlocked()
+        engine.playBooster()
+        engine.playLevelWin()
+        engine.playLevelLose()
+        #expect(engine.totalHapticsTriggered == 0)
+
+        // 2. Rapid-fire boarding wave (12 triads back-to-back) must emit at most 1 subtle haptic tick
+        engine.isEnabled = true
+        engine.resetHapticMetricsForTesting()
+        for step in 0..<12 {
+            engine.playPassengerBoard(stepIndex: step)
+        }
+        #expect(engine.totalHapticsTriggered == 1)
+
+        // 3. Repeated wave starts or chained departures inside the cooldown window must coalesce
+        engine.playPassengerBoard(stepIndex: 0)
+        engine.playBusDepart()
+        engine.playBusDepart()
+        #expect(engine.totalHapticsTriggered == 1)
     }
 }

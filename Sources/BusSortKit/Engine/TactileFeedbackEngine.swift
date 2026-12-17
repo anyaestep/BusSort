@@ -27,11 +27,20 @@ public final class TactileFeedbackEngine {
     private var cachedBuffers: [String: AVAudioPCMBuffer] = [:]
     private var idleSuspendTask: Task<Void, Never>?
     private var fanfareTasks: [Task<Void, Never>] = []
+    private var lastHapticTimestamp: TimeInterval = -.infinity
+    private var hapticFireCount: Int = 0
 
     /// Exposed for energy/thermal regression tests to confirm the audio engine suspends when muted or backgrounded.
     public var isAudioEngineRunning: Bool { isEngineStarted }
     /// Exposed for tests to verify procedural tone buffers are cached rather than re-synthesized on every tap.
     public var cachedToneBufferCount: Int { cachedBuffers.count }
+    /// Exposed for regression tests to verify haptics are rate-limited and gated by `isEnabled`.
+    public var totalHapticsTriggered: Int { hapticFireCount }
+
+    public func resetHapticMetricsForTesting() {
+        lastHapticTimestamp = -.infinity
+        hapticFireCount = 0
+    }
 
     // Warm C-major pentatonic marimba scale across 2 octaves
     private let pentatonicHz: [Double] = [
@@ -40,12 +49,27 @@ public final class TactileFeedbackEngine {
     ]
 
     #if os(iOS)
+    private let selectionHaptic = UISelectionFeedbackGenerator()
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
     private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
     private let notificationHaptic = UINotificationFeedbackGenerator()
     #endif
 
     private init() {}
+
+    /// Enforces `isEnabled` gating and a strict minimum cooldown between Taptic Engine pulses
+    /// so rapid boarding waves or chained departures never cause continuous buzzing.
+    @discardableResult
+    private func consumeHapticBudget(
+        minInterval: TimeInterval,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard isEnabled else { return false }
+        guard (now - lastHapticTimestamp) >= minInterval else { return false }
+        lastHapticTimestamp = now
+        hapticFireCount += 1
+        return true
+    }
 
     /// Stops `AVAudioEngine` and deactivates the audio session when idle, muted, or backgrounded
     /// so the hardware audio DSP is not kept awake continuously.
@@ -139,45 +163,59 @@ public final class TactileFeedbackEngine {
     }
 
     public func playBusTap() {
-        #if os(iOS)
-        lightImpact.impactOccurred(intensity: 0.75)
-        #endif
+        if consumeHapticBudget(minInterval: 0.06) {
+            #if os(iOS)
+            lightImpact.impactOccurred(intensity: 0.65)
+            #endif
+        }
         playTone(frequencies: [392.0, 523.25], duration: 0.075, amplitude: 0.16, harmonicMix: 0.12)
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        #if os(iOS)
-        lightImpact.impactOccurred(intensity: 0.45)
-        #endif
+        // Only emit a single subtle selection tick at the start of a boarding wave,
+        // strictly throttled so automated boarding triads never buzz continuously.
+        if stepIndex == 0 && consumeHapticBudget(minInterval: 0.35) {
+            #if os(iOS)
+            selectionHaptic.selectionChanged()
+            #endif
+        }
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }
 
     public func playBusDepart() {
-        #if os(iOS)
-        notificationHaptic.notificationOccurred(.success)
-        #endif
+        if consumeHapticBudget(minInterval: 0.28) {
+            #if os(iOS)
+            mediumImpact.impactOccurred(intensity: 0.70)
+            #endif
+        }
         playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
     }
 
     public func playBlocked() {
-        #if os(iOS)
-        notificationHaptic.notificationOccurred(.warning)
-        #endif
+        if consumeHapticBudget(minInterval: 0.25) {
+            #if os(iOS)
+            notificationHaptic.notificationOccurred(.warning)
+            #endif
+        }
         playTone(frequencies: [145.0, 118.0], duration: 0.11, amplitude: 0.22, harmonicMix: 0.08)
     }
 
     public func playBooster() {
-        #if os(iOS)
-        mediumImpact.impactOccurred(intensity: 0.85)
-        #endif
+        if consumeHapticBudget(minInterval: 0.12) {
+            #if os(iOS)
+            mediumImpact.impactOccurred(intensity: 0.80)
+            #endif
+        }
         playTone(frequencies: [659.25, 987.77], duration: 0.20, amplitude: 0.20, harmonicMix: 0.20)
     }
 
     public func playLevelWin() {
-        #if os(iOS)
-        notificationHaptic.notificationOccurred(.success)
-        #endif
+        if consumeHapticBudget(minInterval: 0.30) {
+            #if os(iOS)
+            notificationHaptic.notificationOccurred(.success)
+            #endif
+        }
         for task in fanfareTasks {
             task.cancel()
         }
@@ -195,9 +233,11 @@ public final class TactileFeedbackEngine {
     }
 
     public func playLevelLose() {
-        #if os(iOS)
-        notificationHaptic.notificationOccurred(.error)
-        #endif
+        if consumeHapticBudget(minInterval: 0.30) {
+            #if os(iOS)
+            notificationHaptic.notificationOccurred(.error)
+            #endif
+        }
         playTone(frequencies: [293.66, 261.63], duration: 0.32, amplitude: 0.18, harmonicMix: 0.08)
     }
 }

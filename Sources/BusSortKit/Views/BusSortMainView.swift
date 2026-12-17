@@ -263,7 +263,9 @@ public struct BusSortMainView: View {
             }
             .coordinateSpace(name: "BusSortBoard")
             .onPreferenceChange(BoardAnchorsPreferenceKey.self) { anchors in
-                boardAnchors = anchors
+                if boardAnchors != anchors {
+                    boardAnchors = anchors
+                }
             }
         }
         .sheet(isPresented: $showingLevelSheet) {

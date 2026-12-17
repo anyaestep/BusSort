@@ -658,14 +658,22 @@ private struct RevolvingCarouselPawnsLayer: View {
         let zOrder: Double
     }
 
-    private var activityToken: Int {
-        var hasher = Hasher()
-        hasher.combine(circlePassengers.count)
-        hasher.combine(circlePassengers.first?.id)
-        hasher.combine(activeBayColors.count)
-        hasher.combine(isFeverMode)
-        hasher.combine(hasStrictBoardingGate)
-        return hasher.finalize()
+    private struct CarouselActivityKey: Equatable {
+        let passengerCount: Int
+        let firstPassengerID: UUID?
+        let activeBayColorCount: Int
+        let isFeverMode: Bool
+        let hasStrictBoardingGate: Bool
+    }
+
+    private var activityKey: CarouselActivityKey {
+        CarouselActivityKey(
+            passengerCount: circlePassengers.count,
+            firstPassengerID: circlePassengers.first?.id,
+            activeBayColorCount: activeBayColors.count,
+            isFeverMode: isFeverMode,
+            hasStrictBoardingGate: hasStrictBoardingGate
+        )
     }
 
     var body: some View {
@@ -731,13 +739,21 @@ private struct RevolvingCarouselPawnsLayer: View {
             }
             .allowsHitTesting(false)
         }
-        .task(id: activityToken) {
+        .task(id: activityKey) {
             if let since = pausedSince {
                 accumulatedPausedSeconds += max(0, Date().timeIntervalSince(since))
                 pausedSince = nil
             }
-            isIdlePaused = false
-            guard !hasStrictBoardingGate && !circlePassengers.isEmpty else { return }
+            if isIdlePaused {
+                isIdlePaused = false
+            }
+            guard !hasStrictBoardingGate,
+                  !circlePassengers.isEmpty,
+                  !isLowPowerMode,
+                  !reduceMotion,
+                  scenePhase == .active else {
+                return
+            }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard !Task.isCancelled, !hasStrictBoardingGate, !circlePassengers.isEmpty else { return }
             pausedSince = Date()

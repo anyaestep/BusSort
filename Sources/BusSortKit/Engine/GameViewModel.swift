@@ -341,15 +341,22 @@ public final class GameViewModel {
         pregenerationTask?.cancel()
         let seed = UInt64.random(in: 1...UInt64.max)
         pregenerationTask = Task { @MainActor [weak self] in
-            let generated = await Task.detached(priority: .utility) {
+            // Defer background pregeneration briefly so cold launch and level transitions stay thermally quiet.
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self,
+                  !Task.isCancelled,
+                  self.levelConfig.levelNumber + 1 == nextLevel,
+                  self.currentAllowedCapacitiesOverride == allowedOverride else {
+                return
+            }
+            let generated = await Task.detached(priority: .background) {
                 LevelGenerator.generate(
                     levelNumber: nextLevel,
                     customSeed: seed,
                     allowedCapacitiesOverride: allowedOverride
                 )
             }.value
-            guard let self,
-                  !Task.isCancelled,
+            guard !Task.isCancelled,
                   self.levelConfig.levelNumber + 1 == nextLevel,
                   self.currentAllowedCapacitiesOverride == allowedOverride else {
                 return
