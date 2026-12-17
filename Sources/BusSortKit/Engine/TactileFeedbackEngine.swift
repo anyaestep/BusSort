@@ -30,7 +30,7 @@ public final class TactileFeedbackEngine {
     private var isEngineStarted = false
     private var format: AVAudioFormat?
     private var cachedBuffers: [String: AVAudioPCMBuffer] = [:]
-    private var idleSuspendTask: Task<Void, Never>?
+    private var isAudioSessionConfigured = false
     private var fanfareTasks: [Task<Void, Never>] = []
     private var lastTapHapticTime: TimeInterval = -.infinity
     private var lastBoardingHapticTime: TimeInterval = -.infinity
@@ -82,11 +82,10 @@ public final class TactileFeedbackEngine {
         return true
     }
 
-    /// Stops `AVAudioEngine` and deactivates the audio session when idle, muted, or backgrounded
-    /// so the hardware audio DSP is not kept awake continuously.
+    /// Stops `AVAudioEngine` and deactivates the audio session when muted or backgrounded
+    /// so the hardware audio DSP is not kept awake when inactive. Never called on a short
+    /// foreground idle timer, because toggling `AVAudioSession` mid-gameplay stalls iOS Taptic Engine IPC.
     public func suspendAudioIfNeeded() {
-        idleSuspendTask?.cancel()
-        idleSuspendTask = nil
         for task in fanfareTasks {
             task.cancel()
         }
@@ -96,25 +95,20 @@ public final class TactileFeedbackEngine {
         engine.pause()
         engine.stop()
         isEngineStarted = false
+        isAudioSessionConfigured = false
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         #endif
     }
 
-    private func scheduleIdleSuspend() {
-        idleSuspendTask?.cancel()
-        idleSuspendTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, !Task.isCancelled else { return }
-            self.suspendAudioIfNeeded()
-        }
-    }
-
     private func ensureAudioReady() {
         guard !isEngineStarted else { return }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        if !isAudioSessionConfigured {
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            isAudioSessionConfigured = true
+        }
         #endif
         let fmt = self.format ?? AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)
         guard let fmt else { return }
@@ -170,23 +164,24 @@ public final class TactileFeedbackEngine {
         }
 
         playerNode.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
-        scheduleIdleSuspend()
     }
 
     public func playBusTap() {
         if consumeHapticBudget(lastTimestamp: &lastTapHapticTime, minInterval: 0.04) {
             #if os(iOS)
             lightImpact.impactOccurred(intensity: 0.75)
+            lightImpact.prepare()
             #endif
         }
         playTone(frequencies: [392.0, 523.25], duration: 0.075, amplitude: 0.16, harmonicMix: 0.12)
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        // Gentle rhythmic light tick capped at ~4 Hz max so boarding feels crisp without buzzing continuously.
-        if consumeHapticBudget(lastTimestamp: &lastBoardingHapticTime, minInterval: 0.24) {
+        // Synchronized 1:1 with each visual boarding step (105-140ms) while still preventing burst stacking.
+        if consumeHapticBudget(lastTimestamp: &lastBoardingHapticTime, minInterval: 0.10) {
             #if os(iOS)
             lightImpact.impactOccurred(intensity: 0.45)
+            lightImpact.prepare()
             #endif
         }
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
@@ -197,6 +192,7 @@ public final class TactileFeedbackEngine {
         if consumeHapticBudget(lastTimestamp: &lastDepartHapticTime, minInterval: 0.20) {
             #if os(iOS)
             mediumImpact.impactOccurred(intensity: 0.75)
+            mediumImpact.prepare()
             #endif
         }
         playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
