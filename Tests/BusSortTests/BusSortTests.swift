@@ -2714,19 +2714,40 @@ struct BusSortTests {
         #expect(resized.left != first.left)
     }
 
-    @Test("TactileFeedbackEngine rate-limits rapid boarding/departure haptics and silences haptics when disabled")
+    @Test("TactileFeedbackEngine keeps haptics active when speaker is muted, isolates channels, and throttles rapid bursts")
     @MainActor
     func testHapticsThrottlingAndMuteGating() {
         let engine = TactileFeedbackEngine.shared
-        let originalEnabled = engine.isEnabled
+        let originalSoundEnabled = engine.isEnabled
+        let originalHapticsEnabled = engine.isHapticsEnabled
         defer {
             engine.suspendAudioIfNeeded()
             engine.resetHapticMetricsForTesting()
-            engine.isEnabled = originalEnabled
+            engine.isEnabled = originalSoundEnabled
+            engine.isHapticsEnabled = originalHapticsEnabled
         }
 
-        // 1. Muted engine must trigger zero haptics across all feedback events
+        // 1. Muting speaker audio (isEnabled = false) must NOT disable haptics
         engine.isEnabled = false
+        engine.isHapticsEnabled = true
+        engine.resetHapticMetricsForTesting()
+        engine.playBusTap()
+        #expect(engine.totalHapticsTriggered == 1)
+        #expect(!engine.isAudioEngineRunning)
+
+        // 2. Rapid-fire boarding wave (12 triads back-to-back) must coalesce to 1 boarding tick,
+        //    without being swallowed by the prior bus tap, and departure gets its own crisp tick
+        for step in 0..<12 {
+            engine.playPassengerBoard(stepIndex: step)
+        }
+        #expect(engine.totalHapticsTriggered == 2)
+
+        engine.playBusDepart()
+        engine.playBusDepart() // second departure inside cooldown coalesces
+        #expect(engine.totalHapticsTriggered == 3)
+
+        // 3. Explicitly disabling haptics silences all haptic channels
+        engine.isHapticsEnabled = false
         engine.resetHapticMetricsForTesting()
         engine.playBusTap()
         engine.playPassengerBoard(stepIndex: 0)
@@ -2736,19 +2757,5 @@ struct BusSortTests {
         engine.playLevelWin()
         engine.playLevelLose()
         #expect(engine.totalHapticsTriggered == 0)
-
-        // 2. Rapid-fire boarding wave (12 triads back-to-back) must emit at most 1 subtle haptic tick
-        engine.isEnabled = true
-        engine.resetHapticMetricsForTesting()
-        for step in 0..<12 {
-            engine.playPassengerBoard(stepIndex: step)
-        }
-        #expect(engine.totalHapticsTriggered == 1)
-
-        // 3. Repeated wave starts or chained departures inside the cooldown window must coalesce
-        engine.playPassengerBoard(stepIndex: 0)
-        engine.playBusDepart()
-        engine.playBusDepart()
-        #expect(engine.totalHapticsTriggered == 1)
     }
 }
