@@ -183,7 +183,7 @@ public final class TactileFeedbackEngine {
             buffer = created
         }
 
-        playerNode.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+        playerNode.scheduleBuffer(buffer, at: nil, options: [.interrupts], completionHandler: nil)
     }
 
     public func playBusTap() {

@@ -260,8 +260,6 @@ public struct BusSortMainView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(1100)
                 }
-
-                SensoryFeedbackBridgeView(isActive: !showingLevelSheet && !showingGuideSheet)
             }
             .coordinateSpace(name: "BusSortBoard")
             .onPreferenceChange(BoardAnchorsPreferenceKey.self) { anchors in
@@ -269,6 +267,9 @@ public struct BusSortMainView: View {
                     boardAnchors = anchors
                 }
             }
+        }
+        .overlay {
+            SensoryFeedbackBridgeView(isActive: !showingLevelSheet && !showingGuideSheet)
         }
         .sheet(isPresented: $showingLevelSheet) {
             LevelAndCapacitySettingsSheet(viewModel: viewModel, initialTab: menuSheetInitialTab)
@@ -791,25 +792,25 @@ private struct FloatingCoinRewardView: View {
     }
 }
 
-/// Zero-size SwiftUI `.sensoryFeedback` bridge mounted inside active windows/sheets
-/// so iOS 17+ routes tactile pulses natively through the active scene without legacy UIKit viewless generators.
+/// Full-bounds non-interactive SwiftUI `.sensoryFeedback` bridge mounted as an overlay on active
+/// windows/sheets so iOS 17+ routes crisp tactile pulses natively with zero animation wrapping.
 struct SensoryFeedbackBridgeView: View {
     let isActive: Bool
     private let bus = TactileFeedbackEngine.shared.hapticBus
 
     var body: some View {
         Color.clear
-            .frame(width: 0, height: 0)
             .allowsHitTesting(false)
+            .transaction { $0.animation = nil }
             .sensoryFeedback(trigger: bus.latestTrigger) { _, trigger in
                 guard isActive, let trigger else { return nil }
                 switch trigger.event {
                 case .busTap:
-                    return .impact(weight: .light, intensity: 0.75)
+                    return .impact(flexibility: .rigid, intensity: 0.95)
                 case .blocked:
                     return .warning
                 case .booster:
-                    return .impact(weight: .medium, intensity: 0.85)
+                    return .impact(weight: .heavy, intensity: 1.0)
                 case .levelWin:
                     return .success
                 case .levelLose:

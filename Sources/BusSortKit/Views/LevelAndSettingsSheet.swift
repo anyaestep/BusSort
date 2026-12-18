@@ -144,7 +144,9 @@ struct LevelAndCapacitySettingsSheet: View {
                     }
                 }
             }
-            .background(SensoryFeedbackBridgeView(isActive: true))
+            .overlay {
+                SensoryFeedbackBridgeView(isActive: true)
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -248,7 +250,12 @@ struct LevelAndCapacitySettingsSheet: View {
                             set: { enabled in
                                 viewModel.isHapticsEnabled = enabled
                                 if enabled {
-                                    TactileFeedbackEngine.shared.playBusTap()
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 150_000_000)
+                                        if viewModel.isHapticsEnabled {
+                                            TactileFeedbackEngine.shared.playBooster()
+                                        }
+                                    }
                                 }
                             }
                         )
