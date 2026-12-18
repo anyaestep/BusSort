@@ -809,8 +809,6 @@ struct SensoryFeedbackBridgeView: View {
                     return .impact(flexibility: .rigid, intensity: 0.95)
                 case .passengerBoard:
                     return .selection
-                case .busDepart:
-                    return .impact(weight: .medium, intensity: 0.85)
                 case .blocked:
                     return .warning
                 case .booster:

@@ -2714,7 +2714,7 @@ struct BusSortTests {
         #expect(resized.left != first.left)
     }
 
-    @Test("TactileFeedbackEngine publishes crisp SwiftUI sensoryFeedback bus triggers for taps, throttled boarding, departures, and alerts")
+    @Test("TactileFeedbackEngine publishes crisp SwiftUI sensoryFeedback bus triggers for taps, throttled boarding, and alerts without post-load departure pops")
     @MainActor
     func testHapticsThrottlingAndMuteGating() {
         let engine = TactileFeedbackEngine.shared
@@ -2736,23 +2736,23 @@ struct BusSortTests {
         #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 1, event: .busTap))
         #expect(!engine.isAudioEngineRunning)
 
-        // 2. Synchronous burst of 12 boarding hops inside the 90 ms cooldown coalesces to 1 tick
+        // 2. Synchronous burst of 12 boarding hops inside the 240 ms cooldown coalesces to 1 tick
         for step in 0..<12 {
             engine.playPassengerBoard(stepIndex: step)
         }
         #expect(engine.totalHapticsTriggered == 2)
         #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 2, event: .passengerBoard))
 
-        // 3. Departure triggers once and coalesces repeated calls inside the 250 ms cooldown window
+        // 3. Departure emits ZERO haptics (no post-load pop after boarding visuals finish)
         engine.playBusDepart()
         engine.playBusDepart()
-        #expect(engine.totalHapticsTriggered == 3)
-        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 3, event: .busDepart))
+        #expect(engine.totalHapticsTriggered == 2)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 2, event: .passengerBoard))
 
         // 4. Direct alert/blocked feedback fires immediately on its own channel
         engine.playBlocked()
-        #expect(engine.totalHapticsTriggered == 4)
-        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 4, event: .blocked))
+        #expect(engine.totalHapticsTriggered == 3)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 3, event: .blocked))
 
         // 5. Explicitly disabling haptics silences all haptic channels
         engine.isHapticsEnabled = false

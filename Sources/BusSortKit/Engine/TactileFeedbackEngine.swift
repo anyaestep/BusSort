@@ -9,7 +9,6 @@ import UIKit
 public enum HapticEvent: Equatable, Sendable {
     case busTap
     case passengerBoard
-    case busDepart
     case blocked
     case booster
     case levelWin
@@ -63,7 +62,6 @@ public final class TactileFeedbackEngine {
     private var fanfareTasks: [Task<Void, Never>] = []
     private var lastTapHapticTime: TimeInterval = -.infinity
     private var lastBoardingHapticTime: TimeInterval = -.infinity
-    private var lastDepartHapticTime: TimeInterval = -.infinity
     private var lastAlertHapticTime: TimeInterval = -.infinity
     private var hapticFireCount: Int = 0
     private var hapticSequence: UInt64 = 0
@@ -71,7 +69,6 @@ public final class TactileFeedbackEngine {
     #if os(iOS)
     private var cachedHapticWindowID: ObjectIdentifier?
     private var cachedSelectionGenerator: UISelectionFeedbackGenerator?
-    private var cachedDepartImpactGenerator: UIImpactFeedbackGenerator?
 
     @available(iOS 17.5, *)
     private func activeKeyWindow() -> UIWindow? {
@@ -89,20 +86,17 @@ public final class TactileFeedbackEngine {
     }
 
     @available(iOS 17.5, *)
-    private func viewAttachedGenerators() -> (selection: UISelectionFeedbackGenerator, depart: UIImpactFeedbackGenerator)? {
+    private func viewAttachedSelectionGenerator() -> UISelectionFeedbackGenerator? {
         guard let window = activeKeyWindow() else { return nil }
         let wid = ObjectIdentifier(window)
         if cachedHapticWindowID == wid,
-           let sel = cachedSelectionGenerator,
-           let dep = cachedDepartImpactGenerator {
-            return (sel, dep)
+           let sel = cachedSelectionGenerator {
+            return sel
         }
         let sel = UISelectionFeedbackGenerator(view: window)
-        let dep = UIImpactFeedbackGenerator(style: .medium, view: window)
         cachedHapticWindowID = wid
         cachedSelectionGenerator = sel
-        cachedDepartImpactGenerator = dep
-        return (sel, dep)
+        return sel
     }
     #endif
 
@@ -116,7 +110,6 @@ public final class TactileFeedbackEngine {
     public func resetHapticMetricsForTesting() {
         lastTapHapticTime = -.infinity
         lastBoardingHapticTime = -.infinity
-        lastDepartHapticTime = -.infinity
         lastAlertHapticTime = -.infinity
         hapticFireCount = 0
         hapticSequence = 0
@@ -146,14 +139,10 @@ public final class TactileFeedbackEngine {
         hapticFireCount += 1
         hapticSequence &+= 1
         #if os(iOS)
-        if event == .passengerBoard || event == .busDepart,
+        if event == .passengerBoard,
            #available(iOS 17.5, *),
-           let gens = viewAttachedGenerators() {
-            if event == .passengerBoard {
-                gens.selection.selectionChanged()
-            } else {
-                gens.depart.impactOccurred(intensity: 0.80)
-            }
+           let selection = viewAttachedSelectionGenerator() {
+            selection.selectionChanged()
             return true
         }
         #endif
@@ -251,14 +240,14 @@ public final class TactileFeedbackEngine {
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        // Throttled 120 ms minimum spacing fires synchronously via view-attached generator without queuing bursts.
-        emitHaptic(.passengerBoard, lastTimestamp: &lastBoardingHapticTime, minInterval: 0.12)
+        // Throttled 240 ms minimum spacing (~4 Hz max) fires synchronously via view-attached generator without trailing ticks.
+        emitHaptic(.passengerBoard, lastTimestamp: &lastBoardingHapticTime, minInterval: 0.24)
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }
 
     public func playBusDepart() {
-        emitHaptic(.busDepart, lastTimestamp: &lastDepartHapticTime, minInterval: 0.25)
+        // Audio-only on departure so no delayed pop fires +165 ms after visual loading already finished.
         playTone(frequencies: [523.25, 659.25, 783.99], duration: 0.28, amplitude: 0.24, harmonicMix: 0.15)
     }
 
