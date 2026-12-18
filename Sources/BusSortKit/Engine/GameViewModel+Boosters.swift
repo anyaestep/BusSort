@@ -72,8 +72,9 @@ extension GameViewModel {
             showBanner("🚜 Towed the last bus back to the parking lot!")
 
         case .vipAirlift:
-            guard status == .playing else { return }
-            if isVIPAirliftModeActive {
+            let isRescuingDeadlock = status.lossReason == .lotDeadlocked
+            guard status == .playing || isRescuingDeadlock else { return }
+            if !isRescuingDeadlock && isVIPAirliftModeActive {
                 isVIPAirliftModeActive = false
                 statusBannerMessage = nil
                 return
@@ -86,8 +87,21 @@ extension GameViewModel {
                 showBanner("Need \(BoosterType.vipAirlift.coinCost) coins for VIP Spot!")
                 return
             }
+            if isRescuingDeadlock {
+                status = .playing
+                clearTransientFeedback()
+            }
             isVIPAirliftModeActive = true
-            showBanner("🌟 VIP Spot Selected! Tap ANY bus to park it in the VIP bay!")
+            let surfaceTrapped = buses.filter { $0.state == .inLot && $0.layer == 0 }
+            if isRescuingDeadlock, surfaceTrapped.count == 1, let onlyBus = surfaceTrapped.first {
+                _ = tapBus(onlyBus.id)
+                return
+            }
+            showBanner(
+                isRescuingDeadlock
+                    ? "🌟 VIP Spot Selected! Tap ANY trapped bus to airlift it over the gate!"
+                    : "🌟 VIP Spot Selected! Tap ANY bus to park it in the VIP bay!"
+            )
 
         case .sortQueues:
             if case .lost(let reason, _) = status, reason != .holdingBaysFull {
@@ -258,7 +272,7 @@ extension GameViewModel {
         }
     }
 
-    private func hasAnyParkedBusMatchingReachablePassengers() -> Bool {
+    func hasAnyParkedBusMatchingReachablePassengers() -> Bool {
         let accepted = activeBayAcceptedColors
         guard !accepted.isEmpty else { return false }
         let reachable = LotGameplayRules.reachablePassengerColors(
@@ -296,7 +310,21 @@ extension GameViewModel {
         }
 
         let unblockedBuses = buses.filter(isHintable)
-        guard !unblockedBuses.isEmpty else { return }
+        if unblockedBuses.isEmpty {
+            if let trapped = buses.first(where: { $0.state == .inLot && $0.layer == 0 }) {
+                highlightHintedBus(trapped.id)
+                let inspection = inspectExitRay(for: trapped, using: occupancy)
+                if let bridge = inspection.blockingPressureBridge {
+                    flashBlockedPressureBridge(bridge.id)
+                } else if let gate = inspection.blockingPhaseGate {
+                    flashBlockedPhaseGate(gate.id)
+                } else if let barrier = inspection.blockingBarrier {
+                    flashBlockedBarrier(barrier.id)
+                }
+                showBanner("Exit blocked — tap 🌟 VIP to airlift over the gate, or Undo!")
+            }
+            return
+        }
         let unblockedIDSet = Set(unblockedBuses.map(\.id))
 
         // 1. Prioritize urgent unblocked countdown buses so players don't time out

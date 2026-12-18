@@ -2883,4 +2883,119 @@ struct BusSortTests {
         }
         #expect(vm.lotBuses == snapshotBeforeBoard)
     }
+
+    @Test("Lot deadlock behind retracted Pressure-Plate Bridge or RED Phase Gate triggers .lotDeadlocked and 1-tap VIP Airlift rescues and wins")
+    @MainActor
+    func testLotDeadlockDetectionAndOneTapVIPRescue() throws {
+        // Scenario A: Retracted Pressure-Plate Bridge traps remaining bus -> .lotDeadlocked -> 1-tap VIP rescues & wins
+        let bridge = PressureBridge(
+            plateCoord: GridCoord(row: 4, col: 2),
+            bridgeCoord: GridCoord(row: 1, col: 6),
+            color: .cyan
+        )
+        let plateBus = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 2), GridCoord(row: 4, col: 2)]
+        )
+        let crossingBus = Bus(
+            color: .emerald,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 6), GridCoord(row: 4, col: 6)]
+        )
+        let configA = LevelConfig(
+            levelNumber: 40,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 2,
+            targetFillDensity: 0.2
+        )
+        let levelA = GeneratedLevel(
+            config: configA,
+            buses: [plateBus, crossingBus],
+            pressureBridges: [bridge],
+            circlePassengers: [
+                Passenger(color: .amber, queueIndex: -1, circleSlot: 0),
+                Passenger(color: .emerald, queueIndex: -1, circleSlot: 1)
+            ],
+            queues: [[], []],
+            solutionOrder: [crossingBus.id, plateBus.id]
+        )
+        let vmA = GameViewModel(levelNumber: 40, animationsEnabled: false, persistenceEnabled: false)
+        vmA.applyGeneratedLevel(levelA)
+
+        // Dispatching plateBus clears the plate, retracts the bridge, and traps crossingBus
+        #expect(vmA.tapBus(plateBus.id) == true)
+        #expect(vmA.status.lossReason == .lotDeadlocked)
+        #expect(vmA.blockedPressureBridgeID == bridge.id)
+
+        // 1-tap VIP Airlift immediately rescues the trapped single bus and wins the level
+        vmA.activateBooster(.vipAirlift)
+        #expect(vmA.status == .won)
+
+        // Scenario B: Saved progress with last bus trapped behind a RED Phase Gate detects .lotDeadlocked on launch and 1-tap VIP wins
+        let gate = PhaseGate(coord: GridCoord(row: 1, col: 4), phaseGroup: 1, isOpen: false)
+        let gatedBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 3, col: 4), GridCoord(row: 4, col: 4)]
+        )
+        let configB = LevelConfig(
+            levelNumber: 267,
+            gridRows: 12,
+            gridCols: 12,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 1,
+            targetFillDensity: 0.2
+        )
+        let suiteName = "BusSortTest.LotDeadlockRestore.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storageKey = "test.lot.deadlock.restore"
+
+        let savedActive = SavedActiveLevelState(
+            config: configB,
+            seed: 267,
+            buses: [gatedBus],
+            obstacles: [],
+            tunnels: [],
+            barriers: [],
+            phaseGates: [gate],
+            holdingBays: [nil, nil, nil, nil, nil],
+            circlePassengers: [Passenger(color: .cobalt, queueIndex: -1, circleSlot: 0)],
+            queues: [[], []],
+            solutionOrder: [gatedBus.id],
+            totalPassengersInLevel: 3,
+            totalBoardedPassengers: 0,
+            departedBusCount: 0,
+            boostersUsedInCurrentLevel: 0
+        )
+        let savedProgress = SavedGameProgress(
+            currentLevel: 267,
+            highestUnlockedLevel: 267,
+            completedLevels: [],
+            activeLevel: savedActive
+        )
+        GameProgressStore.save(savedProgress, key: storageKey, defaults: defaults)
+
+        let vmB = GameViewModel(
+            levelNumber: nil,
+            animationsEnabled: false,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        #expect(vmB.status.lossReason == .lotDeadlocked)
+        #expect(vmB.blockedPhaseGateID == gate.id)
+
+        // Requesting hint highlights trapped bus and explains VIP / Undo
+        vmB.activateBooster(.vipAirlift)
+        #expect(vmB.status == .won)
+    }
 }

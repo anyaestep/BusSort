@@ -430,8 +430,79 @@ extension GameViewModel {
                     reasonMsg = "All regular holding bays are full and none match the active queue!"
                 }
                 status = .lost(reason: .holdingBaysFull, message: reasonMsg)
+                return
             }
         }
+
+        evaluateLotDeadlockIfNeeded(allRegularBaysFull: allRegularBaysFull)
+    }
+
+    /// Detects when zero surface buses in the lot have a valid exit path (for instance after clearing
+    /// a Pressure-Plate Bridge's holder too early or reaching the final bus behind a RED Phase Gate)
+    /// while no parked bus can board, surfacing `.lotDeadlocked` for 1-tap VIP Airlift / Undo rescue.
+    private func evaluateLotDeadlockIfNeeded(allRegularBaysFull: Bool) {
+        guard status == .playing, !allRegularBaysFull, !hasAnyParkedBusMatchingReachablePassengers() else { return }
+        let surfaceLotBuses = buses.filter { $0.state == .inLot && $0.layer == 0 }
+        guard !surfaceLotBuses.isEmpty else { return }
+
+        let occupancy = makeOccupancyIndex()
+
+        for bus in surfaceLotBuses {
+            guard !bus.isLocked, !bus.isColorLocked else { continue }
+            if let groupID = bus.linkedGroupID,
+               let partner = surfaceLotBuses.first(where: { $0.id != bus.id && $0.linkedGroupID == groupID }) {
+                guard !partner.isLocked, !partner.isColorLocked else { continue }
+                let pairIDs: Set<UUID> = [bus.id, partner.id]
+                if inspectExitRay(for: bus, using: occupancy, ignoringBusIDs: pairIDs).canExit &&
+                    inspectExitRay(for: partner, using: occupancy, ignoringBusIDs: pairIDs).canExit {
+                    return
+                }
+            } else if inspectExitRay(for: bus, using: occupancy).canExit {
+                return
+            }
+        }
+
+        var bridgeHit: PressureBridge?
+        var gateHit: PhaseGate?
+        var barrierHit: ColorBarrier?
+        var unlockColorHit: PassengerColor?
+
+        for bus in surfaceLotBuses {
+            let inspection = inspectExitRay(for: bus, using: occupancy)
+            if bridgeHit == nil, let bridge = inspection.blockingPressureBridge {
+                bridgeHit = bridge
+            }
+            if gateHit == nil, let gate = inspection.blockingPhaseGate {
+                gateHit = gate
+            }
+            if barrierHit == nil, let barrier = inspection.blockingBarrier {
+                barrierHit = barrier
+            }
+            if unlockColorHit == nil, let req = bus.requiredUnlockColor {
+                unlockColorHit = req
+            }
+        }
+
+        let reasonMsg: String
+        if let bridge = bridgeHit {
+            blockedPressureBridgeID = bridge.id
+            reasonMsg = "No bus can exit — \(bridge.color.displayName) Bridge retracted after its pressure plate was cleared. Use VIP Airlift to fly over it, Undo, or Restart."
+        } else if let gate = gateHit {
+            blockedPhaseGateID = gate.id
+            reasonMsg = "No bus can exit — the Phase Gate is RED with no other bus left to flip it GREEN. Use VIP Airlift to fly over it, Undo, or Restart."
+        } else if let barrier = barrierHit {
+            blockedBarrierID = barrier.id
+            reasonMsg = "No bus can exit — the \(barrier.color.displayName) Gate is still closed. Use VIP Airlift, Undo, or Restart."
+        } else if let req = unlockColorHit {
+            reasonMsg = "No bus can exit — the remaining coach needs a \(req.displayName) bus to depart first. Use VIP Airlift, Undo, or Restart."
+        } else {
+            reasonMsg = "No remaining bus has an open exit path. Use VIP Airlift to clear a trapped bus, Undo, or Restart."
+        }
+
+        if animationsEnabled {
+            TactileFeedbackEngine.shared.playLevelLose()
+        }
+        status = .lost(reason: .lotDeadlocked, message: reasonMsg)
     }
 
     // MARK: - Turbo Bay & Wildcard Helpers

@@ -961,3 +961,24 @@ struct PressureBridgeTileView: View {
         .animation(.spring(response: 0.22, dampingFraction: 0.62), value: isBlocked)
     }
 }
+
+/// Overlay badge rendered on top of the surface bus holding down a Pressure Plate so players
+/// always know dispatching that bus will retract its color-linked Pressure-Plate Bridge.
+struct PressurePlateAnchorBadgeView: View {
+    let color: PassengerColor
+    let tileSize: CGFloat
+
+    var body: some View {
+        let badgeSize = max(14, tileSize * 0.72)
+        Circle()
+            .fill(color.primaryColor)
+            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.8))
+            .overlay(
+                Image(systemName: "arrow.down.to.line.compact")
+                    .font(.system(size: max(7, badgeSize * 0.54), weight: .black))
+                    .foregroundStyle(.white)
+            )
+            .frame(width: badgeSize, height: badgeSize)
+            .shadow(color: Theme.ambientShadow, radius: 2.0, y: 1.0)
+    }
+}

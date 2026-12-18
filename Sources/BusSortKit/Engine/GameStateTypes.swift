@@ -4,6 +4,7 @@ import Foundation
 public enum LossReason: Equatable, Sendable {
     case holdingBaysFull
     case countdownExpired
+    case lotDeadlocked
 }
 
 /// Overall status of the current level.

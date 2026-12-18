@@ -100,6 +100,13 @@ public struct ParkingLotGridView: View {
                 }
                 .position(x: bx, y: by)
                 .zIndex(isOpen ? 0.16 : (0.85 + Double(bridge.bridgeCoord.row) * 0.01))
+
+                if isOpen {
+                    PressurePlateAnchorBadgeView(color: bridge.color, tileSize: cellSize)
+                        .position(x: px, y: py)
+                        .allowsHitTesting(false)
+                        .zIndex(2.60)
+                }
             }
 
             // Layer 0.7 / 2d: Alternating Phase Gates (Levels 32+)

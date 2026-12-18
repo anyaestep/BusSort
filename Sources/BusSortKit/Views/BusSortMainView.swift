@@ -508,6 +508,58 @@ public struct BusSortMainView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                    } else if lossReason == .lotDeadlocked {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 46))
+                            .foregroundStyle(Theme.dangerAmber)
+
+                        Text("EXIT BLOCKED!")
+                            .font(.system(size: 23, weight: .black, design: .rounded))
+                            .foregroundStyle(Theme.ink)
+
+                        Text(message)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Theme.inkSoft)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
+
+                        VStack(spacing: 10) {
+                            if viewModel.holdingBays.indices.contains(0) && viewModel.holdingBays[0] == nil {
+                                OverlayRescueActionButton(
+                                    icon: "star.fill",
+                                    title: "VIP Airlift Trapped Bus",
+                                    costText: viewModel.boosterCounts[.vipAirlift, default: 0] > 0 ? "FREE" : "🪙 \(BoosterType.vipAirlift.coinCost)",
+                                    fillColor: Theme.gold,
+                                    isEnabled: viewModel.canAffordOrUseBooster(.vipAirlift)
+                                ) {
+                                    viewModel.activateBooster(.vipAirlift)
+                                }
+                            }
+
+                            if viewModel.canUndo {
+                                OverlayRescueActionButton(
+                                    icon: "arrow.uturn.backward",
+                                    title: "Undo Last Bus",
+                                    costText: viewModel.boosterCounts[.undoTow, default: 0] > 0 ? "FREE" : "🪙 \(BoosterType.undoTow.coinCost)",
+                                    fillColor: Theme.dangerAmber,
+                                    isEnabled: viewModel.canAffordOrUseBooster(.undoTow)
+                                ) {
+                                    viewModel.activateBooster(.undoTow)
+                                }
+                            }
+
+                            Button {
+                                viewModel.restartLevel()
+                            } label: {
+                                Label("Restart Level", systemImage: "arrow.counterclockwise")
+                                    .font(.system(size: 14, weight: .black, design: .rounded))
+                                    .foregroundStyle(Theme.ink)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(Capsule().fill(Color(red: 0.88, green: 0.90, blue: 0.94)))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     } else {
                         Image(systemName: "bus.fill")
                             .font(.system(size: 46))
