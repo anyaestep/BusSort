@@ -1,6 +1,9 @@
 import Foundation
 import AVFoundation
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Discrete tactile events bridged to iOS 17+ SwiftUI `.sensoryFeedback` on the mounted UI hierarchy.
 public enum HapticEvent: Equatable, Sendable {
@@ -65,6 +68,44 @@ public final class TactileFeedbackEngine {
     private var hapticFireCount: Int = 0
     private var hapticSequence: UInt64 = 0
 
+    #if os(iOS)
+    private var cachedHapticWindowID: ObjectIdentifier?
+    private var cachedSelectionGenerator: UISelectionFeedbackGenerator?
+    private var cachedDepartImpactGenerator: UIImpactFeedbackGenerator?
+
+    @available(iOS 17.5, *)
+    private func activeKeyWindow() -> UIWindow? {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene,
+                  windowScene.activationState == .foregroundActive else { continue }
+            if let key = windowScene.windows.first(where: \.isKeyWindow) {
+                return key
+            }
+            if let first = windowScene.windows.first {
+                return first
+            }
+        }
+        return nil
+    }
+
+    @available(iOS 17.5, *)
+    private func viewAttachedGenerators() -> (selection: UISelectionFeedbackGenerator, depart: UIImpactFeedbackGenerator)? {
+        guard let window = activeKeyWindow() else { return nil }
+        let wid = ObjectIdentifier(window)
+        if cachedHapticWindowID == wid,
+           let sel = cachedSelectionGenerator,
+           let dep = cachedDepartImpactGenerator {
+            return (sel, dep)
+        }
+        let sel = UISelectionFeedbackGenerator(view: window)
+        let dep = UIImpactFeedbackGenerator(style: .medium, view: window)
+        cachedHapticWindowID = wid
+        cachedSelectionGenerator = sel
+        cachedDepartImpactGenerator = dep
+        return (sel, dep)
+    }
+    #endif
+
     /// Exposed for energy/thermal regression tests to confirm the audio engine suspends when muted or backgrounded.
     public var isAudioEngineRunning: Bool { isEngineStarted }
     /// Exposed for tests to verify procedural tone buffers are cached rather than re-synthesized on every tap.
@@ -104,6 +145,18 @@ public final class TactileFeedbackEngine {
         lastTimestamp = now
         hapticFireCount += 1
         hapticSequence &+= 1
+        #if os(iOS)
+        if event == .passengerBoard || event == .busDepart,
+           #available(iOS 17.5, *),
+           let gens = viewAttachedGenerators() {
+            if event == .passengerBoard {
+                gens.selection.selectionChanged()
+            } else {
+                gens.depart.impactOccurred(intensity: 0.80)
+            }
+            return true
+        }
+        #endif
         hapticBus.latestTrigger = HapticSignalTrigger(sequence: hapticSequence, event: event)
         return true
     }
@@ -198,8 +251,8 @@ public final class TactileFeedbackEngine {
     }
 
     public func playPassengerBoard(stepIndex: Int) {
-        // Throttled 90 ms minimum spacing matches 130-165 ms visual boarding hops 1:1 without queueing bursts.
-        emitHaptic(.passengerBoard, lastTimestamp: &lastBoardingHapticTime, minInterval: 0.09)
+        // Throttled 120 ms minimum spacing fires synchronously via view-attached generator without queuing bursts.
+        emitHaptic(.passengerBoard, lastTimestamp: &lastBoardingHapticTime, minInterval: 0.12)
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }

@@ -2826,4 +2826,61 @@ struct BusSortTests {
         #expect(hint.contains("finish Level 15"))
         #expect(hint.contains("unlock Level 16"))
     }
+
+    @Test("GameViewModel.lotBuses mirrors sorted in-lot buses and stays invariant when docked buses board passengers")
+    @MainActor
+    func testLotBusesInvariantDuringBoarding() {
+        let dockedBus = Bus(
+            color: .crimson,
+            capacity: 9,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2), GridCoord(row: 4, col: 2)]
+        )
+        let surfaceBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 6, col: 4), GridCoord(row: 7, col: 4)]
+        )
+        let undergroundBus = Bus(
+            color: .amber,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 5, col: 4), GridCoord(row: 6, col: 4)],
+            layer: 1
+        )
+        let config = LevelConfig(
+            levelNumber: 20,
+            gridRows: 10,
+            gridCols: 10,
+            holdingBayCount: 5,
+            allowedCapacities: [3, 9],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        let level = GeneratedLevel(
+            config: config,
+            buses: [dockedBus, surfaceBus, undergroundBus],
+            circlePassengers: [
+                Passenger(color: .crimson, queueIndex: -1, circleSlot: 0)
+            ],
+            queues: [[], []],
+            solutionOrder: [dockedBus.id, surfaceBus.id, undergroundBus.id]
+        )
+
+        let vm = GameViewModel(levelNumber: 20, animationsEnabled: false, persistenceEnabled: false)
+        vm.applyGeneratedLevel(level)
+
+        // Initially underground layer 1 precedes surface layer 0, and dockedBus row 4 precedes surfaceBus row 7
+        #expect(vm.lotBuses.map(\.id) == [undergroundBus.id, dockedBus.id, surfaceBus.id])
+
+        // Tap dockedBus -> leaves lotBuses and synchronously boards crimson passenger without disturbing remaining lotBuses
+        #expect(vm.tapBus(dockedBus.id) == true)
+        #expect(vm.lotBuses.map(\.id) == [undergroundBus.id, surfaceBus.id])
+        let snapshotBeforeBoard = vm.lotBuses
+        if let idx = vm.busIndex(for: dockedBus.id) {
+            vm.buses[idx].boardedCount += 3
+        }
+        #expect(vm.lotBuses == snapshotBeforeBoard)
+    }
 }

@@ -51,19 +51,7 @@ public struct ParkingLotGridView: View {
     @ViewBuilder
     private func lotContentsLayer(cellSize: CGFloat, gridWidth: CGFloat, gridHeight: CGFloat) -> some View {
         let activeStyle = viewModel.busVisualStyle
-        let inLotBuses = viewModel.buses
-            .filter { $0.state == .inLot }
-            .sorted { lhs, rhs in
-                if lhs.layer != rhs.layer {
-                    return lhs.layer > rhs.layer
-                }
-                let lBounds = lhs.gridBounds
-                let rBounds = rhs.gridBounds
-                if lBounds.maxRow != rBounds.maxRow {
-                    return lBounds.maxRow < rBounds.maxRow
-                }
-                return lBounds.minCol < rBounds.minCol
-            }
+        let inLotBuses = viewModel.lotBuses
         let hasBlockedFocus = viewModel.blockedBusID != nil
         let linkedPairs = computeLinkedPairs(inLotBuses: inLotBuses)
 

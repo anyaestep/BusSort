@@ -20,7 +20,14 @@ public final class GameViewModel {
     // MARK: - Observable State (Fine-Grained Observation Tracking)
 
     public internal(set) var levelConfig: LevelConfig
-    public internal(set) var buses: [Bus] = []
+    public internal(set) var buses: [Bus] = [] {
+        didSet {
+            syncLotBusesIfNeeded()
+        }
+    }
+    /// Pre-filtered, pre-sorted `.inLot` buses so boarding-only count updates on docked buses
+    /// never mutate `lotBuses` or trigger full ParkingLotGridView redraws.
+    public internal(set) var lotBuses: [Bus] = []
     public internal(set) var holdingBays: [UUID?] = []
     /// Passengers inside the central revolving circle (loaded FIRST before either side queue!).
     public internal(set) var circlePassengers: [Passenger] = []
@@ -149,6 +156,25 @@ public final class GameViewModel {
     @ObservationIgnored let storageKey: String
     @ObservationIgnored let storageDefaults: UserDefaults
     @ObservationIgnored var busIndexByID: [UUID: Int] = [:]
+
+    private func syncLotBusesIfNeeded() {
+        let next = buses
+            .filter { $0.state == .inLot }
+            .sorted { lhs, rhs in
+                if lhs.layer != rhs.layer {
+                    return lhs.layer > rhs.layer
+                }
+                let lBounds = lhs.gridBounds
+                let rBounds = rhs.gridBounds
+                if lBounds.maxRow != rBounds.maxRow {
+                    return lBounds.maxRow < rBounds.maxRow
+                }
+                return lBounds.minCol < rBounds.minCol
+            }
+        if lotBuses != next {
+            lotBuses = next
+        }
+    }
 
     var currentAllowedCapacitiesOverride: [Int]? {
         let hasCustomFilter = !customCapacityFilter.isEmpty && customCapacityFilter.count < Bus.allValidCapacities.count

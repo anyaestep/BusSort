@@ -142,6 +142,7 @@ public struct StationQueuesView: View {
                     samples: leftSamples,
                     figureSize: chuteFigureSize
                 )
+                .equatable()
                 .zIndex(50)
 
                 FeederChutePawnsLayer(
@@ -149,6 +150,7 @@ public struct StationQueuesView: View {
                     samples: rightSamples,
                     figureSize: chuteFigureSize
                 )
+                .equatable()
                 .zIndex(50)
 
                 // 3. Central Revolving Carousel Pawns — isolated inside its own 30Hz TimelineView (paused on Strict Gate levels)
@@ -596,7 +598,7 @@ private struct PromenadeTroughView: View {
 }
 
 /// Single-Canvas feeder chute rows positioned along precomputed chute samples (eliminates ~168 SwiftUI subviews).
-private struct FeederChutePawnsLayer: View {
+private struct FeederChutePawnsLayer: View, Equatable {
     let passengers: [Passenger]
     let samples: [StationQueuesView.ChuteSample]
     let figureSize: CGFloat
