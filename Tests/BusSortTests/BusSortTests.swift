@@ -2716,7 +2716,7 @@ struct BusSortTests {
 
     @Test("TactileFeedbackEngine publishes crisp SwiftUI sensoryFeedback bus triggers for taps, throttled boarding, and alerts without post-load departure pops")
     @MainActor
-    func testHapticsThrottlingAndMuteGating() {
+    func testHapticsThrottlingAndMuteGating() throws {
         let engine = TactileFeedbackEngine.shared
         let originalSoundEnabled = engine.isEnabled
         let originalHapticsEnabled = engine.isHapticsEnabled
@@ -2727,6 +2727,22 @@ struct BusSortTests {
             engine.isHapticsEnabled = originalHapticsEnabled
         }
 
+        // 0. Guardrail: TactileFeedbackEngine uses pure SwiftUI .sensoryFeedback with zero UIKit UIFeedbackGenerator / .prepare()
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let tactileURL = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/BusSortKit/Engine/TactileFeedbackEngine.swift")
+        let tactileSource = try String(contentsOf: tactileURL, encoding: .utf8)
+        let tactileCodeLines = tactileSource
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("//") }
+        #expect(!tactileCodeLines.contains { $0.contains("UIFeedbackGenerator") })
+        #expect(!tactileCodeLines.contains { $0.contains("UISelectionFeedbackGenerator") })
+        #expect(!tactileCodeLines.contains { $0.contains(".prepare(") })
+
         // 1. Muting speaker audio (isEnabled = false) must NOT disable tap/gameplay haptics
         engine.isEnabled = false
         engine.isHapticsEnabled = true
@@ -2736,20 +2752,21 @@ struct BusSortTests {
         #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 1, event: .busTap))
         #expect(!engine.isAudioEngineRunning)
 
-        // 2. Synchronous burst of 12 boarding hops inside the 300 ms cooldown coalesces to 1 tick
-        engine.prepareBoardingHaptics()
+        // 2. Synchronous burst of 12 boarding hops inside the 500 ms cooldown coalesces to 1 tick
         for step in 0..<12 {
             engine.playPassengerBoard(stepIndex: step, at: 100.0)
         }
         #expect(engine.totalHapticsTriggered == 2)
         #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 2, event: .passengerBoard))
 
-        // 2b. Single-wave (165 ms) and carousel-reload jitter (230–270 ms) stay strictly suppressed under 300 ms,
-        // while continuous 2-wave beats (330 ms) fire cleanly without edge flakiness
+        // 2b. Single-wave (165 ms), carousel-reload jitter (250 ms), and 2-wave (330 ms) stay suppressed under 500 ms;
+        // emitHaptic: false emits ZERO haptics even well past 500 ms; 500 ms+ with emitHaptic: true fires cleanly.
         engine.playPassengerBoard(stepIndex: 1, at: 100.165)
         engine.playPassengerBoard(stepIndex: 2, at: 100.250)
-        #expect(engine.totalHapticsTriggered == 2)
         engine.playPassengerBoard(stepIndex: 3, at: 100.330)
+        engine.playPassengerBoard(stepIndex: 4, emitHaptic: false, at: 101.000)
+        #expect(engine.totalHapticsTriggered == 2)
+        engine.playPassengerBoard(stepIndex: 5, emitHaptic: true, at: 100.510)
         #expect(engine.totalHapticsTriggered == 3)
 
         // 3. Departure emits ZERO haptics (no post-load pop after boarding visuals finish)
@@ -2838,7 +2855,7 @@ struct BusSortTests {
 
     @Test("GameViewModel.lotBuses mirrors sorted in-lot buses and stays invariant when docked buses board passengers")
     @MainActor
-    func testLotBusesInvariantDuringBoarding() {
+    func testLotBusesInvariantDuringBoarding() throws {
         let dockedBus = Bus(
             color: .crimson,
             capacity: 9,
@@ -2858,8 +2875,13 @@ struct BusSortTests {
             cells: [GridCoord(row: 5, col: 4), GridCoord(row: 6, col: 4)],
             layer: 1
         )
+        let bridge = PressureBridge(
+            plateCoord: GridCoord(row: 6, col: 4),
+            bridgeCoord: GridCoord(row: 1, col: 6),
+            color: .cobalt
+        )
         let config = LevelConfig(
-            levelNumber: 20,
+            levelNumber: 60,
             gridRows: 10,
             gridCols: 10,
             holdingBayCount: 5,
@@ -2867,30 +2889,57 @@ struct BusSortTests {
             colorCount: 3,
             targetFillDensity: 0.2
         )
+        let circle: [Passenger] = (0..<config.boardingGateWindow).map {
+            Passenger(color: .cobalt, queueIndex: -1, circleSlot: $0)
+        } + [
+            Passenger(color: .crimson, queueIndex: -1, circleSlot: config.boardingGateWindow),
+            Passenger(color: .crimson, queueIndex: -1, circleSlot: config.boardingGateWindow + 1)
+        ]
         let level = GeneratedLevel(
             config: config,
             buses: [dockedBus, surfaceBus, undergroundBus],
-            circlePassengers: [
-                Passenger(color: .crimson, queueIndex: -1, circleSlot: 0)
-            ],
+            pressureBridges: [bridge],
+            circlePassengers: circle,
             queues: [[], []],
             solutionOrder: [dockedBus.id, surfaceBus.id, undergroundBus.id]
         )
 
-        let vm = GameViewModel(levelNumber: 20, animationsEnabled: false, persistenceEnabled: false)
+        let vm = GameViewModel(levelNumber: 60, animationsEnabled: false, persistenceEnabled: false)
         vm.applyGeneratedLevel(level)
 
         // Initially underground layer 1 precedes surface layer 0, and dockedBus row 4 precedes surfaceBus row 7
         #expect(vm.lotBuses.map(\.id) == [undergroundBus.id, dockedBus.id, surfaceBus.id])
+        #expect(vm.dockedBuses.isEmpty)
+        #expect(vm.activeBayAcceptedColors.isEmpty)
+        #expect(vm.maxBusCellLengthInLevel == 3)
+        #expect(vm.isPressureBridgeOpen(bridge) == true)
 
-        // Tap dockedBus -> leaves lotBuses and synchronously boards crimson passenger without disturbing remaining lotBuses
+        // Tap dockedBus -> leaves lotBuses, enters dockedBuses/activeBayAcceptedColors, stays docked (crimson sits beyond boardingGateWindow)
         #expect(vm.tapBus(dockedBus.id) == true)
         #expect(vm.lotBuses.map(\.id) == [undergroundBus.id, surfaceBus.id])
+        #expect(vm.dockedBuses.map(\.id) == [dockedBus.id])
+        #expect(vm.activeBayAcceptedColors == [.crimson])
+        #expect(vm.maxBusCellLengthInLevel == 3)
+        #expect(vm.isPressureBridgeOpen(bridge) == true)
+
         let snapshotBeforeBoard = vm.lotBuses
         if let idx = vm.busIndex(for: dockedBus.id) {
             vm.buses[idx].boardedCount += 3
         }
         #expect(vm.lotBuses == snapshotBeforeBoard)
+        #expect(vm.dockedBuses.first?.boardedCount == 3)
+        #expect(vm.activeBayAcceptedColors == [.crimson])
+
+        // Guardrail: ParkingLotGridView and isPressureBridgeOpen must not subscribe directly to `buses`
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let repoRoot = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let gridSource = try String(contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/ParkingLotGridView.swift"), encoding: .utf8)
+        #expect(!gridSource.contains("viewModel.buses"))
+        let vmSource = try String(contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Engine/GameViewModel.swift"), encoding: .utf8)
+        #expect(vmSource.contains("LotGameplayRules.isPressureBridgeOpen(bridge, buses: lotBuses)"))
     }
 
     @Test("Lot deadlock behind retracted Pressure-Plate Bridge or RED Phase Gate triggers .lotDeadlocked and 1-tap VIP Airlift rescues and wins")

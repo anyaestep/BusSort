@@ -121,7 +121,7 @@ public struct StationQueuesView: View {
             let totalWaitingCount = (circlePassengers.count + leftPassengers.count + rightPassengers.count) * LevelConfig.groupBatchSize
 
             ZStack {
-                // 1. Recessed white-rimmed promenade trough + inner island (static relative to revolving clock)
+                // 1. Recessed white-rimmed promenade trough + inner island (Equatable: never re-rasterizes on count/coin ticks)
                 PromenadeTroughView(
                     circleCenter: circleCenter,
                     outerRadius: outerRadius,
@@ -131,7 +131,16 @@ public struct StationQueuesView: View {
                     chuteThickness: chuteThickness,
                     hasStrictBoardingGate: hasStrictBoardingGate,
                     boardingGateWindow: boardingGateWindow,
-                    worldTheme: worldTheme,
+                    worldTheme: worldTheme
+                )
+                .equatable()
+
+                // 1b. Lightweight dynamic waiting counter inside the island center
+                PromenadeCenterCounterView(
+                    circleCenter: circleCenter,
+                    innerRadius: innerRadius,
+                    hasStrictBoardingGate: hasStrictBoardingGate,
+                    boardingGateWindow: boardingGateWindow,
                     layoutArchetype: layoutArchetype,
                     totalWaitingCount: totalWaitingCount
                 )
@@ -476,8 +485,9 @@ public struct StationQueuesView: View {
     }
 }
 
-/// Static promenade background: white-rimmed circular trough, feeder chutes, boarding gate arch, and central waiting counter.
-private struct PromenadeTroughView: View {
+/// Static promenade background: white-rimmed circular trough, feeder chutes, and boarding gate arch.
+/// Equatable so waiting-count or coin updates never re-rasterize drop shadows or stroked arcs.
+private struct PromenadeTroughView: View, Equatable {
     let circleCenter: CGPoint
     let outerRadius: CGFloat
     let innerRadius: CGFloat
@@ -487,12 +497,9 @@ private struct PromenadeTroughView: View {
     let hasStrictBoardingGate: Bool
     let boardingGateWindow: Int
     let worldTheme: WorldTheme
-    let layoutArchetype: LevelLayoutArchetype
-    let totalWaitingCount: Int
 
     var body: some View {
         let troughFloor = Color(red: 0.34, green: 0.39, blue: 0.48).opacity(0.28)
-        let badgeClr = StationQueuesView.badgeColor(for: layoutArchetype.difficultyBadge)
 
         ZStack {
             // A. Crisp white raised rim lip underneath
@@ -571,29 +578,41 @@ private struct PromenadeTroughView: View {
                     Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1)
                 )
                 .position(circleCenter)
-
-            // E. Remaining passengers count in the island centre (triads * 3)
-            VStack(spacing: 0) {
-                Text("\(totalWaitingCount)")
-                    .font(.system(size: max(14, innerRadius * 0.42), weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.ink.opacity(0.75))
-                Text("WAITING")
-                    .font(.system(size: max(7, innerRadius * 0.13), weight: .semibold, design: .rounded))
-                    .tracking(1.2)
-                    .foregroundStyle(Theme.inkSoft.opacity(0.8))
-                HStack(spacing: 3) {
-                    Circle()
-                        .fill(hasStrictBoardingGate ? Theme.gold : badgeClr)
-                        .frame(width: 5, height: 5)
-                    Text(hasStrictBoardingGate ? (boardingGateWindow <= 6 ? "GATE ONLY" : "ARC \(boardingGateWindow)") : layoutArchetype.difficultyBadge.capitalized)
-                        .font(.system(size: max(7.5, innerRadius * 0.14), weight: .bold, design: .rounded))
-                        .foregroundStyle(hasStrictBoardingGate ? Color(red: 0.72, green: 0.44, blue: 0.02) : badgeClr)
-                }
-                .padding(.top, 4)
-            }
-            .position(circleCenter)
         }
+    }
+}
+
+/// Lightweight center counter isolated from `PromenadeTroughView` so ticks only update text.
+private struct PromenadeCenterCounterView: View {
+    let circleCenter: CGPoint
+    let innerRadius: CGFloat
+    let hasStrictBoardingGate: Bool
+    let boardingGateWindow: Int
+    let layoutArchetype: LevelLayoutArchetype
+    let totalWaitingCount: Int
+
+    var body: some View {
+        let badgeClr = StationQueuesView.badgeColor(for: layoutArchetype.difficultyBadge)
+        VStack(spacing: 0) {
+            Text("\(totalWaitingCount)")
+                .font(.system(size: max(14, innerRadius * 0.42), weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.ink.opacity(0.75))
+            Text("WAITING")
+                .font(.system(size: max(7, innerRadius * 0.13), weight: .semibold, design: .rounded))
+                .tracking(1.2)
+                .foregroundStyle(Theme.inkSoft.opacity(0.8))
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(hasStrictBoardingGate ? Theme.gold : badgeClr)
+                    .frame(width: 5, height: 5)
+                Text(hasStrictBoardingGate ? (boardingGateWindow <= 6 ? "GATE ONLY" : "ARC \(boardingGateWindow)") : layoutArchetype.difficultyBadge.capitalized)
+                    .font(.system(size: max(7.5, innerRadius * 0.14), weight: .bold, design: .rounded))
+                    .foregroundStyle(hasStrictBoardingGate ? Color(red: 0.72, green: 0.44, blue: 0.02) : badgeClr)
+            }
+            .padding(.top, 4)
+        }
+        .position(circleCenter)
     }
 }
 
@@ -846,25 +865,17 @@ private enum PassengerPawnCanvasRenderer {
         let hasActiveVIPTimer = isVIPRider && (vipMovesRemaining ?? 0) > 0
 
         if hasActiveVIPTimer {
-            let haloD = size * 1.45
+            let haloD = size * 1.38
             let haloRect = CGRect(
                 x: center.x - haloD * 0.5,
                 y: center.y - haloD * 0.5,
                 width: haloD,
                 height: haloD
             )
-            context.fill(
-                Path(ellipseIn: haloRect),
-                with: .radialGradient(
-                    Gradient(colors: [Theme.gold.opacity(0.45), Theme.gold.opacity(0.0)]),
-                    center: center,
-                    startRadius: size * 0.12,
-                    endRadius: size * 0.78
-                )
-            )
+            context.fill(Path(ellipseIn: haloRect), with: .color(Theme.gold.opacity(0.28)))
         }
 
-        // Sculpted matte-enamel shoulders
+        // Flat matte-enamel shoulders (zero per-pawn gradient shader allocation)
         let bodyRect = CGRect(
             x: center.x - bodyW * 0.5,
             y: center.y + size * 0.24 - bodyH * 0.5,
@@ -881,14 +892,7 @@ private enum PassengerPawnCanvasRenderer {
             ),
             style: .continuous
         )
-        context.fill(
-            bodyPath,
-            with: .linearGradient(
-                Gradient(colors: [color.primaryColor, color.deepShadowColor]),
-                startPoint: CGPoint(x: bodyRect.midX, y: bodyRect.minY),
-                endPoint: CGPoint(x: bodyRect.midX, y: bodyRect.maxY)
-            )
-        )
+        context.fill(bodyPath, with: .color(color.accentColor))
         context.stroke(
             bodyPath,
             with: .color(isVIPRider ? Theme.gold.opacity(0.85) : color.deepShadowColor.opacity(0.42)),
@@ -905,7 +909,7 @@ private enum PassengerPawnCanvasRenderer {
         )
         context.fill(Path(ellipseIn: shadowRect), with: .color(color.deepShadowColor.opacity(0.22)))
 
-        // Crisp matte-enamel head with top-left light falloff
+        // Crisp flat clay head + top-left specular highlight ellipse (avoids 168+ gradient shaders per frame)
         let headRect = CGRect(
             x: headCenter.x - head * 0.5,
             y: headCenter.y - head * 0.5,
@@ -913,19 +917,16 @@ private enum PassengerPawnCanvasRenderer {
             height: head
         )
         let headPath = Path(ellipseIn: headRect)
-        let lightCenter = CGPoint(
-            x: headRect.minX + headRect.width * 0.32,
-            y: headRect.minY + headRect.height * 0.28
+        context.fill(headPath, with: .color(color.primaryColor))
+        let specW = head * 0.36
+        let specH = head * 0.24
+        let specRect = CGRect(
+            x: headRect.minX + head * 0.18,
+            y: headRect.minY + head * 0.16,
+            width: specW,
+            height: specH
         )
-        context.fill(
-            headPath,
-            with: .radialGradient(
-                Gradient(colors: [color.highlightColor, color.primaryColor, color.accentColor]),
-                center: lightCenter,
-                startRadius: head * 0.04,
-                endRadius: head * 0.68
-            )
-        )
+        context.fill(Path(ellipseIn: specRect), with: .color(color.highlightColor.opacity(0.65)))
         context.stroke(
             headPath,
             with: .color(isVIPRider ? Theme.gold.opacity(0.85) : color.deepShadowColor.opacity(0.42)),

@@ -1,9 +1,6 @@
 import Foundation
 import AVFoundation
 import Observation
-#if os(iOS)
-import UIKit
-#endif
 
 /// Discrete tactile events bridged to iOS 17+ SwiftUI `.sensoryFeedback` on the mounted UI hierarchy.
 public enum HapticEvent: Equatable, Sendable {
@@ -30,7 +27,8 @@ public final class HapticFeedbackBus {
     public init() {}
 }
 
-/// Procedural pentatonic marimba sound + SwiftUI `.sensoryFeedback` tactile bus (zero external assets).
+/// Procedural pentatonic marimba sound + pure SwiftUI `.sensoryFeedback` tactile bus (zero UIKit
+/// `UIFeedbackGenerator` / `.prepare()` loops so the Taptic Engine never queues or overheats).
 /// Respects iOS silent switch via `.ambient` audio session and mixes cleanly with user music.
 @MainActor
 public final class TactileFeedbackEngine {
@@ -48,7 +46,7 @@ public final class TactileFeedbackEngine {
     }
 
     /// Controls iPhone Taptic Engine feedback independently of speaker mute so players
-    /// who mute sound still feel crisp haptics on taps, boarding, and departures.
+    /// who mute sound still feel crisp haptics on taps, loading start, and alerts.
     public var isHapticsEnabled: Bool = true
 
     private let engine = AVAudioEngine()
@@ -66,40 +64,6 @@ public final class TactileFeedbackEngine {
     private var hapticFireCount: Int = 0
     private var hapticSequence: UInt64 = 0
 
-    #if os(iOS)
-    private var cachedHapticWindowID: ObjectIdentifier?
-    private var cachedSelectionGenerator: UISelectionFeedbackGenerator?
-
-    @available(iOS 17.5, *)
-    private func activeKeyWindow() -> UIWindow? {
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene,
-                  windowScene.activationState == .foregroundActive else { continue }
-            if let key = windowScene.windows.first(where: \.isKeyWindow) {
-                return key
-            }
-            if let first = windowScene.windows.first {
-                return first
-            }
-        }
-        return nil
-    }
-
-    @available(iOS 17.5, *)
-    private func viewAttachedSelectionGenerator() -> UISelectionFeedbackGenerator? {
-        guard let window = activeKeyWindow() else { return nil }
-        let wid = ObjectIdentifier(window)
-        if cachedHapticWindowID == wid,
-           let sel = cachedSelectionGenerator {
-            return sel
-        }
-        let sel = UISelectionFeedbackGenerator(view: window)
-        cachedHapticWindowID = wid
-        cachedSelectionGenerator = sel
-        return sel
-    }
-    #endif
-
     /// Exposed for energy/thermal regression tests to confirm the audio engine suspends when muted or backgrounded.
     public var isAudioEngineRunning: Bool { isEngineStarted }
     /// Exposed for tests to verify procedural tone buffers are cached rather than re-synthesized on every tap.
@@ -107,10 +71,9 @@ public final class TactileFeedbackEngine {
     /// Exposed for regression tests to verify haptics are rate-limited and gated by `isHapticsEnabled`.
     public var totalHapticsTriggered: Int { hapticFireCount }
 
-    /// Minimum spacing between boarding ticks (`300 ms`) safely exceeds both single-wave
-    /// cadence (`165 ms`) and wave+carousel-reload jitter (`230–270 ms`) while landing cleanly
-    /// on continuous 2-wave beats (`330 ms`).
-    public static let boardingHapticMinInterval: TimeInterval = 0.30
+    /// Minimum spacing between boarding-start pulses (`500 ms`) so rapid back-to-back bus arrivals
+    /// never stack haptics or leave residual pops after animations settle.
+    public static let boardingHapticMinInterval: TimeInterval = 0.50
 
     public func resetHapticMetricsForTesting() {
         lastTapHapticTime = -.infinity
@@ -119,17 +82,6 @@ public final class TactileFeedbackEngine {
         hapticFireCount = 0
         hapticSequence = 0
         hapticBus.latestTrigger = nil
-    }
-
-    /// Pre-arms the iOS Taptic Engine ahead of a bus arriving at the dock so the first
-    /// boarding tick fires without cold hardware wake-up latency.
-    public func prepareBoardingHaptics() {
-        guard isHapticsEnabled else { return }
-        #if os(iOS)
-        if #available(iOS 17.5, *) {
-            viewAttachedSelectionGenerator()?.prepare()
-        }
-        #endif
     }
 
     // Warm C-major pentatonic marimba scale across 2 octaves
@@ -141,7 +93,7 @@ public final class TactileFeedbackEngine {
     private init() {}
 
     /// Enforces `isHapticsEnabled` gating and a per-channel minimum cooldown so taps,
-    /// boarding waves, and alerts never swallow each other and never buzz uncontrollably.
+    /// boarding starts, and alerts never swallow each other and never queue up in `hapticd`.
     @discardableResult
     private func emitHaptic(
         _ event: HapticEvent,
@@ -151,22 +103,6 @@ public final class TactileFeedbackEngine {
     ) -> Bool {
         guard isHapticsEnabled else { return false }
         guard (now - lastTimestamp) >= minInterval else { return false }
-        #if os(iOS)
-        if event == .passengerBoard {
-            // Never queue high-frequency boarding ticks onto SwiftUI's async `.sensoryFeedback` bus;
-            // fire synchronously through a view-attached prepared generator while foreground-active.
-            guard #available(iOS 17.5, *),
-                  let selection = viewAttachedSelectionGenerator() else {
-                return false
-            }
-            lastTimestamp = now
-            hapticFireCount += 1
-            hapticSequence &+= 1
-            selection.selectionChanged()
-            selection.prepare()
-            return true
-        }
-        #endif
         lastTimestamp = now
         hapticFireCount += 1
         hapticSequence &+= 1
@@ -263,14 +199,16 @@ public final class TactileFeedbackEngine {
         playTone(frequencies: [392.0, 523.25], duration: 0.075, amplitude: 0.16, harmonicMix: 0.12)
     }
 
-    public func playPassengerBoard(stepIndex: Int, at timestamp: TimeInterval? = nil) {
-        // Throttled 300 ms minimum spacing suppresses single-wave (165 ms) and carousel-reload (230–270 ms) jitter pops.
-        emitHaptic(
-            .passengerBoard,
-            lastTimestamp: &lastBoardingHapticTime,
-            minInterval: Self.boardingHapticMinInterval,
-            now: timestamp ?? ProcessInfo.processInfo.systemUptime
-        )
+    public func playPassengerBoard(stepIndex: Int, emitHaptic: Bool = true, at timestamp: TimeInterval? = nil) {
+        // At most one soft pulse per boarding wave (500 ms minimum cooldown) — never stacks haptics in `hapticd`.
+        if emitHaptic {
+            self.emitHaptic(
+                .passengerBoard,
+                lastTimestamp: &lastBoardingHapticTime,
+                minInterval: Self.boardingHapticMinInterval,
+                now: timestamp ?? ProcessInfo.processInfo.systemUptime
+            )
+        }
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }

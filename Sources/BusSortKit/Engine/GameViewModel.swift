@@ -22,13 +22,24 @@ public final class GameViewModel {
     public internal(set) var levelConfig: LevelConfig
     public internal(set) var buses: [Bus] = [] {
         didSet {
-            syncLotBusesIfNeeded()
+            syncDerivedBusCachesIfNeeded()
         }
     }
     /// Pre-filtered, pre-sorted `.inLot` buses so boarding-only count updates on docked buses
     /// never mutate `lotBuses` or trigger full ParkingLotGridView redraws.
     public internal(set) var lotBuses: [Bus] = []
-    public internal(set) var holdingBays: [UUID?] = []
+    /// Pre-filtered active bay buses (`.inBay`, `.drivingToBay`, `.departing`) so `HoldingBaysView`
+    /// never diffs ~60 parked lot buses during passenger boarding waves.
+    public internal(set) var dockedBuses: [Bus] = []
+    /// Cached set of passenger colors accepted by non-full docked buses so views don't subscribe to full `buses`.
+    public internal(set) var activeBayAcceptedColors: Set<PassengerColor> = []
+    /// Cached maximum vehicle length (in grid cells) across the level so `HoldingBaysView` bay sizing stays constant.
+    public internal(set) var maxBusCellLengthInLevel: Int = 4
+    public internal(set) var holdingBays: [UUID?] = [] {
+        didSet {
+            syncActiveBayAcceptedColorsIfNeeded()
+        }
+    }
     /// Passengers inside the central revolving circle (loaded FIRST before either side queue!).
     public internal(set) var circlePassengers: [Passenger] = []
     /// 2 Passenger Side Queues: `queues[0]` = Left Queue (loads after circle is empty), `queues[1]` = Right Queue (loads after Left Queue is empty).
@@ -157,22 +168,70 @@ public final class GameViewModel {
     @ObservationIgnored let storageDefaults: UserDefaults
     @ObservationIgnored var busIndexByID: [UUID: Int] = [:]
 
-    private func syncLotBusesIfNeeded() {
-        let next = buses
-            .filter { $0.state == .inLot }
-            .sorted { lhs, rhs in
-                if lhs.layer != rhs.layer {
-                    return lhs.layer > rhs.layer
-                }
-                let lBounds = lhs.gridBounds
-                let rBounds = rhs.gridBounds
-                if lBounds.maxRow != rBounds.maxRow {
-                    return lBounds.maxRow < rBounds.maxRow
-                }
-                return lBounds.minCol < rBounds.minCol
+    private func syncDerivedBusCachesIfNeeded() {
+        var nextLot: [Bus] = []
+        var nextDocked: [Bus] = []
+        nextLot.reserveCapacity(buses.count)
+        nextDocked.reserveCapacity(min(buses.count, max(holdingBays.count, 8)))
+
+        for bus in buses {
+            switch bus.state {
+            case .inLot:
+                nextLot.append(bus)
+            case .inBay, .drivingToBay, .departing:
+                nextDocked.append(bus)
+            case .departed:
+                break
             }
-        if lotBuses != next {
-            lotBuses = next
+        }
+
+        nextLot.sort { lhs, rhs in
+            if lhs.layer != rhs.layer {
+                return lhs.layer > rhs.layer
+            }
+            let lBounds = lhs.gridBounds
+            let rBounds = rhs.gridBounds
+            if lBounds.maxRow != rBounds.maxRow {
+                return lBounds.maxRow < rBounds.maxRow
+            }
+            return lBounds.minCol < rBounds.minCol
+        }
+
+        if lotBuses != nextLot {
+            lotBuses = nextLot
+        }
+        if dockedBuses != nextDocked {
+            dockedBuses = nextDocked
+        }
+        syncActiveBayAcceptedColorsIfNeeded()
+    }
+
+    private func syncActiveBayAcceptedColorsIfNeeded() {
+        var nextColors = Set<PassengerColor>()
+        for bus in dockedBuses {
+            if case .inBay = bus.state, !bus.isFull {
+                nextColors.formUnion(bus.activeAcceptedColors)
+            }
+        }
+        if activeBayAcceptedColors != nextColors {
+            activeBayAcceptedColors = nextColors
+        }
+    }
+
+    func refreshMaxBusCellLengthInLevel() {
+        var longest = 2
+        for bus in buses {
+            let len = Bus.gridLength(forCapacity: bus.capacity)
+            if len > longest { longest = len }
+        }
+        for tunnel in tunnels {
+            for bus in tunnel.queuedBuses {
+                let len = Bus.gridLength(forCapacity: bus.capacity)
+                if len > longest { longest = len }
+            }
+        }
+        if maxBusCellLengthInLevel != longest {
+            maxBusCellLengthInLevel = longest
         }
     }
 
@@ -390,6 +449,7 @@ public final class GameViewModel {
         self.rebuildBusIndex()
         self.obstacles = generated.obstacles
         self.tunnels = initialTunnels
+        self.refreshMaxBusCellLengthInLevel()
         self.barriers = generated.barriers
         self.runways = generated.runways
         self.phaseGates = generated.phaseGates
@@ -509,18 +569,6 @@ public final class GameViewModel {
         frontFourPassengers.first?.color
     }
 
-    /// Set of passenger colors accepted by non-full buses currently parked in holding bays.
-    public var activeBayAcceptedColors: Set<PassengerColor> {
-        var colors = Set<PassengerColor>()
-        for idx in dockedBusIndices {
-            let bus = buses[idx]
-            if case .inBay = bus.state, !bus.isFull {
-                colors.formUnion(bus.activeAcceptedColors)
-            }
-        }
-        return colors
-    }
-
     public var canUndo: Bool {
         status != .won && !undoStack.isEmpty && (!isProcessingWave || status != .playing)
     }
@@ -534,7 +582,7 @@ public final class GameViewModel {
     }
 
     public var remainingBusesInLotCount: Int {
-        buses.filter { $0.state == .inLot }.count + tunnels.reduce(0) { $0 + $1.queuedBuses.count }
+        lotBuses.count + tunnels.reduce(0) { $0 + $1.queuedBuses.count }
     }
 
     public func bus(for id: UUID) -> Bus? {
@@ -577,8 +625,9 @@ public final class GameViewModel {
     }
 
     /// True when at least one surface `.inLot` bus currently holds `bridge.plateCoord` down.
+    /// Reads `lotBuses` so boarding-only updates on docked buses never invalidate `ParkingLotGridView`.
     public func isPressureBridgeOpen(_ bridge: PressureBridge) -> Bool {
-        LotGameplayRules.isPressureBridgeOpen(bridge, buses: buses)
+        LotGameplayRules.isPressureBridgeOpen(bridge, buses: lotBuses)
     }
 
     /// Returns the first closed Color-Keyed Barrier along `bus`'s straight-line exit path before hitting
@@ -875,7 +924,6 @@ public final class GameViewModel {
             duration: transitDuration
         )
         activeBusTransits.append(transit)
-        TactileFeedbackEngine.shared.prepareBoardingHaptics()
         let gen = sessionGenerationID
         let transitBusID = bus.id
         transitTasks[transitBusID]?.cancel()

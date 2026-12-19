@@ -20,6 +20,7 @@ public struct HoldingBaysView: View {
     public let busVisualStyle: BusVisualStyle
     public let turboBayIndex: Int?
     public let turboBayColor: PassengerColor?
+    public let longestBusCellsInLevel: Int?
     public let onSelectVIPBay: () -> Void
     public let onUnlockExtraBay: () -> Void
 
@@ -55,6 +56,7 @@ public struct HoldingBaysView: View {
         busVisualStyle: BusVisualStyle = .clayExtruded,
         turboBayIndex: Int? = nil,
         turboBayColor: PassengerColor? = nil,
+        longestBusCellsInLevel: Int? = nil,
         onSelectVIPBay: @escaping () -> Void = {},
         onUnlockExtraBay: @escaping () -> Void = {}
     ) {
@@ -70,6 +72,7 @@ public struct HoldingBaysView: View {
         self.busVisualStyle = busVisualStyle
         self.turboBayIndex = turboBayIndex
         self.turboBayColor = turboBayColor
+        self.longestBusCellsInLevel = longestBusCellsInLevel
         self.onSelectVIPBay = onSelectVIPBay
         self.onUnlockExtraBay = onUnlockExtraBay
     }
@@ -91,7 +94,7 @@ public struct HoldingBaysView: View {
 
             // Longest bus in THIS level determines stall height; single uniform `bayScale` scales thickness & length identically
             let longestCellsInLevel = CGFloat(
-                buses.isEmpty ? 4 : buses.reduce(2) { max($0, Bus.gridLength(forCapacity: $1.capacity)) }
+                longestBusCellsInLevel ?? (buses.isEmpty ? 4 : buses.reduce(2) { max($0, Bus.gridLength(forCapacity: $1.capacity)) })
             )
             let rawBusThickness = Self.gridBusWidth(for: cellSize)
             let rawMaxBusLen = max(24, longestCellsInLevel * cellSize - 2.6)

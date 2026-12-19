@@ -153,6 +153,7 @@ extension GameViewModel {
         self.refreshStaticLotPadGeometry()
         self.holdingBays = restoredBays
         self.tunnels = restoredTunnels
+        self.refreshMaxBusCellLengthInLevel()
 
         if let savedTurboIdx = active.turboBayIndex, savedTurboIdx > 0, savedTurboIdx < self.holdingBays.count {
             self.turboBayIndex = savedTurboIdx

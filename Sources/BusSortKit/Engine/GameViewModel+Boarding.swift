@@ -74,14 +74,14 @@ extension GameViewModel {
             }
         }
 
-        // Pre-arm iOS Taptic Engine and allow a brief settle beat after bay arrival
-        TactileFeedbackEngine.shared.prepareBoardingHaptics()
+        // Brief settle beat after bay arrival
         let baseDelay: UInt64 = isFeverMode ? 35_000_000 : 55_000_000
         try? await Task.sleep(nanoseconds: baseDelay)
         guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
 
         var anyBoardedDuringTurn = false
         var anyDepartedDuringTurn = false
+        var didEmitBoardingHapticThisTurn = false
         var boardingNoteIndex = 0
 
         repeat {
@@ -118,7 +118,11 @@ extension GameViewModel {
                     break
                 }
                 anyBoardedDuringTurn = true
-                TactileFeedbackEngine.shared.playPassengerBoard(stepIndex: boardingNoteIndex)
+                TactileFeedbackEngine.shared.playPassengerBoard(
+                    stepIndex: boardingNoteIndex,
+                    emitHaptic: !didEmitBoardingHapticThisTurn
+                )
+                didEmitBoardingHapticThisTurn = true
                 boardingNoteIndex += 1
 
                 activeBoardingEvents = waveResult.events

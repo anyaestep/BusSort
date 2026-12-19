@@ -40,7 +40,6 @@ public struct BusSortMainView: View {
             let maxGridH = max(160, gridAreaHeight - 26)
             let rawCellSize = min(maxGridW / CGFloat(cols), maxGridH / CGFloat(rows))
             let cellSize = floor(rawCellSize * 2.0) / 2.0
-            let activeBayColors = viewModel.activeBayAcceptedColors
 
             ZStack {
                 // Continuous Two-Tone Pastel District Background (evolves every 2 levels)
@@ -68,51 +67,18 @@ public struct BusSortMainView: View {
                     ZStack(alignment: .top) {
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
-                            HoldingBaysView(
-                                holdingBays: viewModel.holdingBays,
-                                buses: viewModel.buses,
-                                activeEvents: viewModel.activeBoardingEvents,
-                                cellSize: cellSize,
-                                canUnlockExtraBay: viewModel.canAddExtraBay,
-                                extraBayFreeCount: viewModel.boosterCounts[.extraBay, default: 0],
-                                isVIPBoostSelected: viewModel.isVIPAirliftModeActive,
-                                isDangerLowBays: viewModel.isDangerLowBays,
-                                isFeverMode: viewModel.isFeverMode,
-                                busVisualStyle: viewModel.busVisualStyle,
-                                turboBayIndex: viewModel.turboBayIndex,
-                                turboBayColor: viewModel.turboBayColor,
-                                onSelectVIPBay: {
-                                    viewModel.activateBooster(.vipAirlift)
-                                },
-                                onUnlockExtraBay: {
-                                    viewModel.activateBooster(.extraBay)
-                                }
+                            HoldingBaysDockSection(
+                                viewModel: viewModel,
+                                cellSize: cellSize
                             )
                             .frame(width: boardWidth, height: baysHeight)
                         }
                         .frame(width: boardWidth, height: topBayQueueTotalHeight)
 
                         // Queue & 28-Row Revolving Carousel anchored at the top (Circle loads 1st, then Queues)
-                        StationQueuesView(
-                            circlePassengers: viewModel.circlePassengers,
-                            queues: viewModel.queues,
-                            activeBayColors: activeBayColors,
-                            activeEvents: viewModel.activeBoardingEvents,
-                            isFeverMode: viewModel.isFeverMode,
-                            isZenMode: viewModel.isZenMode,
-                            hasStrictBoardingGate: viewModel.levelConfig.hasRestrictedBoardingArc,
-                            boardingGateWindow: viewModel.levelConfig.boardingGateWindow,
-                            levelNumber: viewModel.levelConfig.levelNumber,
-                            layoutArchetype: viewModel.levelConfig.layoutArchetype,
+                        StationQueuesSection(
+                            viewModel: viewModel,
                             worldTheme: district,
-                            coins: viewModel.coins,
-                            isSoundEnabled: viewModel.isSoundEnabled,
-                            onToggleSound: {
-                                viewModel.toggleSound()
-                            },
-                            onRestart: {
-                                viewModel.restartLevel()
-                            },
                             onOpenGuide: {
                                 showingGuideSheet = true
                             },
@@ -137,130 +103,48 @@ public struct BusSortMainView: View {
                     .frame(width: boardWidth, height: gridAreaHeight)
 
                     // 3. BOTTOM 10.5%: 4 LARGE ROUND BOOSTER CONTROLS
-                    bottomBoosterDock(height: bottomControlsHeight, activeBayColors: activeBayColors)
-                        .padding(.horizontal, 14)
-                        .frame(width: boardWidth, height: bottomControlsHeight)
+                    BottomBoosterDockSection(
+                        viewModel: viewModel,
+                        height: bottomControlsHeight
+                    )
+                    .padding(.horizontal, 14)
+                    .frame(width: boardWidth, height: bottomControlsHeight)
                 }
                 .frame(width: boardWidth, height: totalHeight)
 
                 // Smooth Lot-to-Bay Bus Driving & VIP Airlift Overlay (shared "BusSortBoard" coordinate space)
-                ZStack {
-                    ForEach(viewModel.activeBusTransits) { transit in
-                        let matchingBus = viewModel.bus(for: transit.busID)
-                        BusDrivingTransitHostView(
-                            transit: transit,
-                            cellSize: cellSize,
-                            boardAnchors: boardAnchors,
-                            isWildcard: matchingBus?.isWildcard ?? false,
-                            hasAdoptedWildcardColor: matchingBus?.hasAdoptedWildcardColor ?? false,
-                            isFeverMode: viewModel.isFeverMode,
-                            busVisualStyle: viewModel.busVisualStyle
-                        )
-                    }
-                }
+                BusTransitsOverlayLayer(
+                    viewModel: viewModel,
+                    cellSize: cellSize,
+                    boardAnchors: boardAnchors
+                )
                 .allowsHitTesting(false)
                 .zIndex(900)
 
                 // Floating Coin Popups above bays on departure / Express Chain / VIP bonus
-                ZStack {
-                    ForEach(viewModel.floatingCoinRewards) { reward in
-                        let anchorPoint: CGPoint = {
-                            if let bayFrame = boardAnchors.bayFrames[reward.bayIndex] {
-                                return CGPoint(x: bayFrame.midX, y: bayFrame.minY - 6)
-                            }
-                            return CGPoint(x: totalWidth * 0.5, y: queueHeight + 12)
-                        }()
-                        FloatingCoinRewardView(reward: reward)
-                            .position(anchorPoint)
-                    }
-                }
+                FloatingCoinRewardsOverlayLayer(
+                    viewModel: viewModel,
+                    boardAnchors: boardAnchors,
+                    fallbackCenterX: totalWidth * 0.5,
+                    fallbackY: queueHeight + 12
+                )
                 .allowsHitTesting(false)
                 .zIndex(940)
 
                 // macOS Keyboard Shortcuts (safe no-op when sheets are presented or Victory overlay is active)
                 #if os(macOS)
                 if !showingLevelSheet && !showingGuideSheet {
-                    macOSKeyboardShortcuts
+                    MacOSKeyboardShortcutsOverlay(viewModel: viewModel)
                 }
                 #endif
 
-                // Win / Loss Rescue Overlays (No Ads!)
-                if viewModel.status != .playing {
-                    endOfLevelOverlay
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                        .zIndex(1000)
-                }
-
-                // Active Endgame Rotating Mutator Chip (Levels 50+, tappable for details)
-                if let mutator = viewModel.levelConfig.levelMutator,
-                   viewModel.status == .playing,
-                   viewModel.statusBannerMessage == nil {
-                    VStack {
-                        Button {
-                            viewModel.tapMutatorBadge()
-                        } label: {
-                            HStack(spacing: 4.5) {
-                                Image(systemName: mutator.iconName)
-                                    .font(.system(size: 9.5, weight: .black))
-                                    .foregroundStyle(Theme.gold)
-                                Text(mutator.title.uppercased())
-                                    .font(.system(size: 9.5, weight: .black, design: .rounded))
-                                    .tracking(0.5)
-                                    .foregroundStyle(Theme.ink)
-                                Image(systemName: "info.circle.fill")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(Theme.inkFaint)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule()
-                                    .fill(Theme.card.opacity(0.95))
-                                    .overlay(
-                                        Capsule().strokeBorder(Theme.gold.opacity(0.70), lineWidth: 1.0)
-                                    )
-                            )
-                            .shadow(color: Theme.ambientShadow, radius: 3, y: 1)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, topBayQueueTotalHeight + 2)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(width: boardWidth, height: totalHeight)
-                    .zIndex(850)
-                }
-
-                // Floating Status / Feedback Banner rendered ABOVE overlays so rescue feedback is always visible
-                if let banner = viewModel.statusBannerMessage {
-                    VStack {
-                        Text(banner)
-                            .font(.system(size: 12, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [
-                                                Theme.accent,
-                                                Color(red: 0.14, green: 0.25, blue: 0.68)
-                                            ],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
-                            )
-                            .shadow(color: Theme.ambientShadow, radius: 6, y: 2)
-                            .padding(.top, viewModel.status == .playing ? (topBayQueueTotalHeight + 4) : 48)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(width: boardWidth, height: totalHeight)
-                    .allowsHitTesting(false)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(1100)
-                }
+                // Win / Loss Rescue Overlays, Mutator Chip, and Floating Banner isolated from boarding ticks
+                StatusAndMutatorOverlayLayer(
+                    viewModel: viewModel,
+                    boardWidth: boardWidth,
+                    totalHeight: totalHeight,
+                    topBayQueueTotalHeight: topBayQueueTotalHeight
+                )
             }
             .coordinateSpace(name: "BusSortBoard")
             .onPreferenceChange(BoardAnchorsPreferenceKey.self) { anchors in
@@ -286,11 +170,124 @@ public struct BusSortMainView: View {
             }
         }
     }
+}
 
-    // MARK: - Subviews
+// MARK: - Isolated Observation Subviews
 
-    #if os(macOS)
-    private var macOSKeyboardShortcuts: some View {
+private struct HoldingBaysDockSection: View {
+    var viewModel: GameViewModel
+    let cellSize: CGFloat
+
+    var body: some View {
+        HoldingBaysView(
+            holdingBays: viewModel.holdingBays,
+            buses: viewModel.dockedBuses,
+            activeEvents: viewModel.activeBoardingEvents,
+            cellSize: cellSize,
+            canUnlockExtraBay: viewModel.canAddExtraBay,
+            extraBayFreeCount: viewModel.boosterCounts[.extraBay, default: 0],
+            isVIPBoostSelected: viewModel.isVIPAirliftModeActive,
+            isDangerLowBays: viewModel.isDangerLowBays,
+            isFeverMode: viewModel.isFeverMode,
+            busVisualStyle: viewModel.busVisualStyle,
+            turboBayIndex: viewModel.turboBayIndex,
+            turboBayColor: viewModel.turboBayColor,
+            longestBusCellsInLevel: viewModel.maxBusCellLengthInLevel,
+            onSelectVIPBay: {
+                viewModel.activateBooster(.vipAirlift)
+            },
+            onUnlockExtraBay: {
+                viewModel.activateBooster(.extraBay)
+            }
+        )
+    }
+}
+
+private struct StationQueuesSection: View {
+    var viewModel: GameViewModel
+    let worldTheme: WorldTheme
+    let onOpenGuide: () -> Void
+    let onOpenLevels: () -> Void
+    let onOpenLevelPicker: () -> Void
+
+    var body: some View {
+        StationQueuesView(
+            circlePassengers: viewModel.circlePassengers,
+            queues: viewModel.queues,
+            activeBayColors: viewModel.activeBayAcceptedColors,
+            activeEvents: [],
+            isFeverMode: viewModel.isFeverMode,
+            isZenMode: viewModel.isZenMode,
+            hasStrictBoardingGate: viewModel.levelConfig.hasRestrictedBoardingArc,
+            boardingGateWindow: viewModel.levelConfig.boardingGateWindow,
+            levelNumber: viewModel.levelConfig.levelNumber,
+            layoutArchetype: viewModel.levelConfig.layoutArchetype,
+            worldTheme: worldTheme,
+            coins: viewModel.coins,
+            isSoundEnabled: viewModel.isSoundEnabled,
+            onToggleSound: {
+                viewModel.toggleSound()
+            },
+            onRestart: {
+                viewModel.restartLevel()
+            },
+            onOpenGuide: onOpenGuide,
+            onOpenLevels: onOpenLevels,
+            onOpenLevelPicker: onOpenLevelPicker
+        )
+    }
+}
+
+private struct BusTransitsOverlayLayer: View {
+    var viewModel: GameViewModel
+    let cellSize: CGFloat
+    let boardAnchors: BoardAnchors
+
+    var body: some View {
+        ZStack {
+            ForEach(viewModel.activeBusTransits) { transit in
+                let matchingBus = viewModel.bus(for: transit.busID)
+                BusDrivingTransitHostView(
+                    transit: transit,
+                    cellSize: cellSize,
+                    boardAnchors: boardAnchors,
+                    isWildcard: matchingBus?.isWildcard ?? false,
+                    hasAdoptedWildcardColor: matchingBus?.hasAdoptedWildcardColor ?? false,
+                    isFeverMode: viewModel.isFeverMode,
+                    busVisualStyle: viewModel.busVisualStyle
+                )
+            }
+        }
+    }
+}
+
+private struct FloatingCoinRewardsOverlayLayer: View {
+    var viewModel: GameViewModel
+    let boardAnchors: BoardAnchors
+    let fallbackCenterX: CGFloat
+    let fallbackY: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(viewModel.floatingCoinRewards) { reward in
+                let anchorPoint: CGPoint = {
+                    if let bayFrame = boardAnchors.bayFrames[reward.bayIndex] {
+                        return CGPoint(x: bayFrame.midX, y: bayFrame.minY - 6)
+                    }
+                    return CGPoint(x: fallbackCenterX, y: fallbackY)
+                }()
+                FloatingCoinRewardView(reward: reward)
+                    .position(anchorPoint)
+            }
+        }
+    }
+}
+
+#if os(macOS)
+private struct MacOSKeyboardShortcutsOverlay: View {
+    var viewModel: GameViewModel
+
+    var body: some View {
         Group {
             Button("") {
                 if viewModel.status != .won && viewModel.canUndo {
@@ -322,9 +319,15 @@ public struct BusSortMainView: View {
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
     }
-    #endif
+}
+#endif
 
-    private func bottomBoosterDock(height: CGFloat, activeBayColors: Set<PassengerColor>) -> some View {
+private struct BottomBoosterDockSection: View {
+    var viewModel: GameViewModel
+    let height: CGFloat
+
+    var body: some View {
+        let activeBayColors = viewModel.activeBayAcceptedColors
         let buttonDiameter = max(50, min(64, height * 0.64))
         return HStack(spacing: 16) {
             // 1. Queue Align
@@ -388,6 +391,95 @@ public struct BusSortMainView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct StatusAndMutatorOverlayLayer: View {
+    var viewModel: GameViewModel
+    let boardWidth: CGFloat
+    let totalHeight: CGFloat
+    let topBayQueueTotalHeight: CGFloat
+
+    var body: some View {
+        ZStack {
+            // Win / Loss Rescue Overlays (No Ads!)
+            if viewModel.status != .playing {
+                endOfLevelOverlay
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    .zIndex(1000)
+            }
+
+            // Active Endgame Rotating Mutator Chip (Levels 50+, tappable for details)
+            if let mutator = viewModel.levelConfig.levelMutator,
+               viewModel.status == .playing,
+               viewModel.statusBannerMessage == nil {
+                VStack {
+                    Button {
+                        viewModel.tapMutatorBadge()
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: mutator.iconName)
+                                .font(.system(size: 9.5, weight: .black))
+                                .foregroundStyle(Theme.gold)
+                            Text(mutator.title.uppercased())
+                                .font(.system(size: 9.5, weight: .black, design: .rounded))
+                                .tracking(0.5)
+                                .foregroundStyle(Theme.ink)
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Theme.inkFaint)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(Theme.card.opacity(0.95))
+                                .overlay(
+                                    Capsule().strokeBorder(Theme.gold.opacity(0.70), lineWidth: 1.0)
+                                )
+                        )
+                        .shadow(color: Theme.ambientShadow, radius: 3, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, topBayQueueTotalHeight + 2)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: boardWidth, height: totalHeight)
+                .zIndex(850)
+            }
+
+            // Floating Status / Feedback Banner rendered ABOVE overlays so rescue feedback is always visible
+            if let banner = viewModel.statusBannerMessage {
+                VStack {
+                    Text(banner)
+                        .font(.system(size: 12, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Theme.accent,
+                                            Color(red: 0.14, green: 0.25, blue: 0.68)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
+                        )
+                        .shadow(color: Theme.ambientShadow, radius: 6, y: 2)
+                        .padding(.top, viewModel.status == .playing ? (topBayQueueTotalHeight + 4) : 48)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: boardWidth, height: totalHeight)
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(1100)
+            }
+        }
     }
 
     @ViewBuilder
@@ -861,7 +953,7 @@ struct SensoryFeedbackBridgeView: View {
                 case .busTap:
                     return .impact(flexibility: .rigid, intensity: 0.95)
                 case .passengerBoard:
-                    return .selection
+                    return .impact(flexibility: .soft, intensity: 0.72)
                 case .blocked:
                     return .warning
                 case .booster:
