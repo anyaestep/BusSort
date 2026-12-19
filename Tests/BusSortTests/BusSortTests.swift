@@ -2736,23 +2736,32 @@ struct BusSortTests {
         #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 1, event: .busTap))
         #expect(!engine.isAudioEngineRunning)
 
-        // 2. Synchronous burst of 12 boarding hops inside the 240 ms cooldown coalesces to 1 tick
+        // 2. Synchronous burst of 12 boarding hops inside the 300 ms cooldown coalesces to 1 tick
+        engine.prepareBoardingHaptics()
         for step in 0..<12 {
-            engine.playPassengerBoard(stepIndex: step)
+            engine.playPassengerBoard(stepIndex: step, at: 100.0)
         }
         #expect(engine.totalHapticsTriggered == 2)
         #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 2, event: .passengerBoard))
 
+        // 2b. Single-wave (165 ms) and carousel-reload jitter (230–270 ms) stay strictly suppressed under 300 ms,
+        // while continuous 2-wave beats (330 ms) fire cleanly without edge flakiness
+        engine.playPassengerBoard(stepIndex: 1, at: 100.165)
+        engine.playPassengerBoard(stepIndex: 2, at: 100.250)
+        #expect(engine.totalHapticsTriggered == 2)
+        engine.playPassengerBoard(stepIndex: 3, at: 100.330)
+        #expect(engine.totalHapticsTriggered == 3)
+
         // 3. Departure emits ZERO haptics (no post-load pop after boarding visuals finish)
         engine.playBusDepart()
         engine.playBusDepart()
-        #expect(engine.totalHapticsTriggered == 2)
-        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 2, event: .passengerBoard))
+        #expect(engine.totalHapticsTriggered == 3)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 3, event: .passengerBoard))
 
         // 4. Direct alert/blocked feedback fires immediately on its own channel
         engine.playBlocked()
-        #expect(engine.totalHapticsTriggered == 3)
-        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 3, event: .blocked))
+        #expect(engine.totalHapticsTriggered == 4)
+        #expect(engine.hapticBus.latestTrigger == HapticSignalTrigger(sequence: 4, event: .blocked))
 
         // 5. Explicitly disabling haptics silences all haptic channels
         engine.isHapticsEnabled = false

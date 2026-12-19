@@ -77,6 +77,7 @@ public struct BusSortMainView: View {
                                 extraBayFreeCount: viewModel.boosterCounts[.extraBay, default: 0],
                                 isVIPBoostSelected: viewModel.isVIPAirliftModeActive,
                                 isDangerLowBays: viewModel.isDangerLowBays,
+                                isFeverMode: viewModel.isFeverMode,
                                 busVisualStyle: viewModel.busVisualStyle,
                                 turboBayIndex: viewModel.turboBayIndex,
                                 turboBayColor: viewModel.turboBayColor,

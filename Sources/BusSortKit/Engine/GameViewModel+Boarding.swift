@@ -74,7 +74,8 @@ extension GameViewModel {
             }
         }
 
-        // Brief settle beat after bay arrival
+        // Pre-arm iOS Taptic Engine and allow a brief settle beat after bay arrival
+        TactileFeedbackEngine.shared.prepareBoardingHaptics()
         let baseDelay: UInt64 = isFeverMode ? 35_000_000 : 55_000_000
         try? await Task.sleep(nanoseconds: baseDelay)
         guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
@@ -87,9 +88,7 @@ extension GameViewModel {
             needsAdditionalBoardingPass = false
 
             if circlePassengers.isEmpty {
-                withAnimation(.spring(response: 0.20, dampingFraction: 0.82)) {
-                    _ = refillOpenCircleSlotsFromActiveQueue()
-                }
+                _ = refillOpenCircleSlotsFromActiveQueue()
             }
 
             while !Task.isCancelled && gen == sessionGenerationID && status == .playing {
@@ -99,17 +98,19 @@ extension GameViewModel {
                 // 2. Once all current matches in the Circle have boarded, reload any open Circle slots from the active Queue!
                 if !waveResult.boardedAny {
                     let wasLeftBefore = !isLeftLineDrained
-                    let didReloadCircle = withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
-                        refillOpenCircleSlotsFromActiveQueue()
-                    }
+                    let preRefillCount = circlePassengers.count
+                    let didReloadCircle = refillOpenCircleSlotsFromActiveQueue()
                     if didReloadCircle {
                         if wasLeftBefore && isLeftLineDrained && !(queues.last?.isEmpty ?? true) {
                             showBanner("🔄 Left Queue Loaded into Circle! Right Queue Next!")
                         }
-                        try? await Task.sleep(nanoseconds: 65_000_000)
-                        guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
-                        // Try boarding again now that fresh passengers from the queue have loaded into the Circle
-                        waveResult = performSingleBoardingWave(allowQueueReloadIfNoCircleMatch: false)
+                        let canRevealReachableMatch = !levelConfig.hasRestrictedBoardingArc || preRefillCount < levelConfig.boardingGateWindow
+                        if canRevealReachableMatch {
+                            try? await Task.sleep(nanoseconds: 65_000_000)
+                            guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
+                            // Try boarding again now that fresh passengers from the queue have loaded into the Circle
+                            waveResult = performSingleBoardingWave(allowQueueReloadIfNoCircleMatch: false)
+                        }
                     }
                 }
 
@@ -120,54 +121,20 @@ extension GameViewModel {
                 TactileFeedbackEngine.shared.playPassengerBoard(stepIndex: boardingNoteIndex)
                 boardingNoteIndex += 1
 
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    activeBoardingEvents = waveResult.events
-                }
+                activeBoardingEvents = waveResult.events
 
                 try? await Task.sleep(nanoseconds: isFeverMode ? 105_000_000 : 140_000_000)
                 guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
 
-                withAnimation(.easeOut(duration: 0.06)) {
-                    activeBoardingEvents = []
-                }
+                activeBoardingEvents = []
 
                 try? await Task.sleep(nanoseconds: 25_000_000)
                 guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
 
-                let fullBusIndices = dockedBusIndices.filter { idx in
-                    if case .inBay = buses[idx].state,
-                       LotGameplayRules.isBusReadyToDepart(buses[idx], circlePassengers: circlePassengers, queues: queues) {
-                        return true
-                    }
-                    return false
-                }
-
-                if !fullBusIndices.isEmpty {
+                if await animateDepartingReadyBuses(generation: gen) {
                     anyDepartedDuringTurn = true
-                    TactileFeedbackEngine.shared.playBusDepart()
                     boardingNoteIndex = 0
-                    try? await Task.sleep(nanoseconds: 75_000_000)
-                    guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
-
-                    withAnimation(.easeIn(duration: 0.24)) {
-                        for idx in fullBusIndices {
-                            if case .inBay(let bayIdx) = buses[idx].state {
-                                buses[idx].state = .departing(bayIndex: bayIdx)
-                            }
-                        }
-                    }
-
-                    try? await Task.sleep(nanoseconds: 230_000_000)
-                    guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
-
-                    withAnimation(.easeInOut(duration: 0.14)) {
-                        _ = departFullBusesInBays()
-                    }
-
-                    // Immediately reload open circle slots from the active queue after a full bus departs!
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
-                        _ = refillOpenCircleSlotsFromActiveQueue()
-                    }
+                    _ = refillOpenCircleSlotsFromActiveQueue()
                 }
             }
         } while needsAdditionalBoardingPass && !Task.isCancelled && gen == sessionGenerationID && status == .playing
@@ -175,13 +142,12 @@ extension GameViewModel {
         guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
 
         // Always reload any open slots in the circle from the active queue at the end of the wave!
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
-            _ = refillOpenCircleSlotsFromActiveQueue()
-        }
+        _ = refillOpenCircleSlotsFromActiveQueue()
 
-        if departFullBusesInBays() > 0 {
+        if await animateDepartingReadyBuses(generation: gen) {
             anyDepartedDuringTurn = true
         }
+        guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
 
         while pendingVIPRiderTicks > 0 {
             pendingVIPRiderTicks -= 1
@@ -199,6 +165,37 @@ extension GameViewModel {
 
         evaluateWinOrLossState()
         saveProgress()
+    }
+
+    /// Plays the departure audio chime, smoothly fades ready buses out (`0.24s`) before clearing
+    /// their holding bays (`255 ms` wait) so replacement bay chrome never crossfades against a departing sprite.
+    private func animateDepartingReadyBuses(generation gen: UUID) async -> Bool {
+        let readyBusIndices = dockedBusIndices.filter { idx in
+            if case .inBay = buses[idx].state,
+               LotGameplayRules.isBusReadyToDepart(buses[idx], circlePassengers: circlePassengers, queues: queues) {
+                return true
+            }
+            return false
+        }
+        guard !readyBusIndices.isEmpty else { return false }
+
+        TactileFeedbackEngine.shared.playBusDepart()
+        try? await Task.sleep(nanoseconds: 75_000_000)
+        guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return false }
+
+        withAnimation(.easeIn(duration: 0.24)) {
+            for idx in readyBusIndices {
+                if case .inBay(let bayIdx) = buses[idx].state {
+                    buses[idx].state = .departing(bayIndex: bayIdx)
+                }
+            }
+        }
+
+        try? await Task.sleep(nanoseconds: 255_000_000)
+        guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return false }
+
+        _ = departFullBusesInBays()
+        return true
     }
 
     /// Boards 1 passenger at a time strictly from `circlePassengers`:

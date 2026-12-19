@@ -16,6 +16,7 @@ public struct HoldingBaysView: View {
     public let extraBayFreeCount: Int
     public let isVIPBoostSelected: Bool
     public let isDangerLowBays: Bool
+    public let isFeverMode: Bool
     public let busVisualStyle: BusVisualStyle
     public let turboBayIndex: Int?
     public let turboBayColor: PassengerColor?
@@ -50,6 +51,7 @@ public struct HoldingBaysView: View {
         extraBayFreeCount: Int = 0,
         isVIPBoostSelected: Bool = false,
         isDangerLowBays: Bool = false,
+        isFeverMode: Bool = false,
         busVisualStyle: BusVisualStyle = .clayExtruded,
         turboBayIndex: Int? = nil,
         turboBayColor: PassengerColor? = nil,
@@ -64,6 +66,7 @@ public struct HoldingBaysView: View {
         self.extraBayFreeCount = extraBayFreeCount
         self.isVIPBoostSelected = isVIPBoostSelected
         self.isDangerLowBays = isDangerLowBays
+        self.isFeverMode = isFeverMode
         self.busVisualStyle = busVisualStyle
         self.turboBayIndex = turboBayIndex
         self.turboBayColor = turboBayColor
@@ -283,8 +286,10 @@ public struct HoldingBaysView: View {
                     BoardingPassengerFlightHostView(
                         color: event.passengerColor,
                         startPoint: CGPoint(x: w * 0.50, y: -6.0),
-                        endPoint: CGPoint(x: noseX, y: noseY)
+                        endPoint: CGPoint(x: noseX, y: noseY),
+                        duration: isFeverMode ? 0.10 : 0.13
                     )
+                    .transition(.identity)
                     .zIndex(980)
                 }
             }
@@ -366,6 +371,7 @@ private struct BoardingPassengerFlightHostView: View {
     let color: PassengerColor
     let startPoint: CGPoint
     let endPoint: CGPoint
+    let duration: Double
 
     @State private var progress: CGFloat = 0.0
 
@@ -377,7 +383,7 @@ private struct BoardingPassengerFlightHostView: View {
             progress: progress
         )
         .onAppear {
-            withAnimation(.easeOut(duration: 0.13)) {
+            withAnimation(.easeOut(duration: duration)) {
                 progress = 1.0
             }
         }
@@ -537,6 +543,7 @@ private struct CurbsideLoadingBayView: View {
                 .scaleEffect(isDeparting ? 0.92 : (isReceivingPassenger ? 1.05 : 1.0))
                 .offset(x: dxWorld + departDX, y: dyWorld + departDY + (busVisualStyle == .clayExtruded ? -1.0 : 0))
                 .opacity(isDeparting ? 0.0 : 1.0)
+                .animation(.easeOut(duration: 0.11), value: isReceivingPassenger)
                 .animation(.spring(response: 0.14, dampingFraction: 0.72), value: bus.boardedGroupCount)
                 .animation(.easeIn(duration: 0.24), value: isDeparting)
                 .transition(.identity)

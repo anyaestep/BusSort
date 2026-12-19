@@ -107,6 +107,11 @@ public final class TactileFeedbackEngine {
     /// Exposed for regression tests to verify haptics are rate-limited and gated by `isHapticsEnabled`.
     public var totalHapticsTriggered: Int { hapticFireCount }
 
+    /// Minimum spacing between boarding ticks (`300 ms`) safely exceeds both single-wave
+    /// cadence (`165 ms`) and wave+carousel-reload jitter (`230–270 ms`) while landing cleanly
+    /// on continuous 2-wave beats (`330 ms`).
+    public static let boardingHapticMinInterval: TimeInterval = 0.30
+
     public func resetHapticMetricsForTesting() {
         lastTapHapticTime = -.infinity
         lastBoardingHapticTime = -.infinity
@@ -114,6 +119,17 @@ public final class TactileFeedbackEngine {
         hapticFireCount = 0
         hapticSequence = 0
         hapticBus.latestTrigger = nil
+    }
+
+    /// Pre-arms the iOS Taptic Engine ahead of a bus arriving at the dock so the first
+    /// boarding tick fires without cold hardware wake-up latency.
+    public func prepareBoardingHaptics() {
+        guard isHapticsEnabled else { return }
+        #if os(iOS)
+        if #available(iOS 17.5, *) {
+            viewAttachedSelectionGenerator()?.prepare()
+        }
+        #endif
     }
 
     // Warm C-major pentatonic marimba scale across 2 octaves
@@ -125,7 +141,7 @@ public final class TactileFeedbackEngine {
     private init() {}
 
     /// Enforces `isHapticsEnabled` gating and a per-channel minimum cooldown so taps,
-    /// boarding waves, and departures never swallow each other and never buzz uncontrollably.
+    /// boarding waves, and alerts never swallow each other and never buzz uncontrollably.
     @discardableResult
     private func emitHaptic(
         _ event: HapticEvent,
@@ -135,17 +151,25 @@ public final class TactileFeedbackEngine {
     ) -> Bool {
         guard isHapticsEnabled else { return false }
         guard (now - lastTimestamp) >= minInterval else { return false }
-        lastTimestamp = now
-        hapticFireCount += 1
-        hapticSequence &+= 1
         #if os(iOS)
-        if event == .passengerBoard,
-           #available(iOS 17.5, *),
-           let selection = viewAttachedSelectionGenerator() {
+        if event == .passengerBoard {
+            // Never queue high-frequency boarding ticks onto SwiftUI's async `.sensoryFeedback` bus;
+            // fire synchronously through a view-attached prepared generator while foreground-active.
+            guard #available(iOS 17.5, *),
+                  let selection = viewAttachedSelectionGenerator() else {
+                return false
+            }
+            lastTimestamp = now
+            hapticFireCount += 1
+            hapticSequence &+= 1
             selection.selectionChanged()
+            selection.prepare()
             return true
         }
         #endif
+        lastTimestamp = now
+        hapticFireCount += 1
+        hapticSequence &+= 1
         hapticBus.latestTrigger = HapticSignalTrigger(sequence: hapticSequence, event: event)
         return true
     }
@@ -239,9 +263,14 @@ public final class TactileFeedbackEngine {
         playTone(frequencies: [392.0, 523.25], duration: 0.075, amplitude: 0.16, harmonicMix: 0.12)
     }
 
-    public func playPassengerBoard(stepIndex: Int) {
-        // Throttled 240 ms minimum spacing (~4 Hz max) fires synchronously via view-attached generator without trailing ticks.
-        emitHaptic(.passengerBoard, lastTimestamp: &lastBoardingHapticTime, minInterval: 0.24)
+    public func playPassengerBoard(stepIndex: Int, at timestamp: TimeInterval? = nil) {
+        // Throttled 300 ms minimum spacing suppresses single-wave (165 ms) and carousel-reload (230–270 ms) jitter pops.
+        emitHaptic(
+            .passengerBoard,
+            lastTimestamp: &lastBoardingHapticTime,
+            minInterval: Self.boardingHapticMinInterval,
+            now: timestamp ?? ProcessInfo.processInfo.systemUptime
+        )
         let idx = min(pentatonicHz.count - 1, max(0, stepIndex))
         playTone(frequencies: [pentatonicHz[idx]], duration: 0.13, amplitude: 0.20, harmonicMix: 0.22)
     }

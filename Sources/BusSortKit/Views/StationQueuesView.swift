@@ -646,8 +646,9 @@ private struct RevolvingCarouselPawnsLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var isIdlePaused: Bool = false
-    @State private var pausedSince: Date? = nil
-    @State private var accumulatedPausedSeconds: TimeInterval = 0
+    @State private var baseAngleRadians: Double = 0
+    @State private var phaseAnchorTime: TimeInterval = Date.timeIntervalSinceReferenceDate
+    @State private var activeSpeedRadiansPerSec: Double = 0.24
 
     private struct PositionedRow {
         let passenger: Passenger
@@ -661,36 +662,42 @@ private struct RevolvingCarouselPawnsLayer: View {
     }
 
     private struct CarouselActivityKey: Equatable {
-        let passengerCount: Int
-        let firstPassengerID: UUID?
-        let activeBayColorCount: Int
+        let circlePassengerIDs: [UUID]
+        let activeBayColors: Set<PassengerColor>
         let isFeverMode: Bool
         let hasStrictBoardingGate: Bool
     }
 
     private var activityKey: CarouselActivityKey {
         CarouselActivityKey(
-            passengerCount: circlePassengers.count,
-            firstPassengerID: circlePassengers.first?.id,
-            activeBayColorCount: activeBayColors.count,
+            circlePassengerIDs: circlePassengers.map(\.id),
+            activeBayColors: activeBayColors,
             isFeverMode: isFeverMode,
             hasStrictBoardingGate: hasStrictBoardingGate
         )
     }
 
-    var body: some View {
-        let isPaused = hasStrictBoardingGate
+    private var isPaused: Bool {
+        hasStrictBoardingGate
             || circlePassengers.isEmpty
             || scenePhase != .active
             || reduceMotion
             || isLowPowerMode
             || isIdlePaused
+    }
+
+    private func commitPhaseAndAnchor(at now: TimeInterval, wasPaused: Bool) {
+        if !wasPaused {
+            baseAngleRadians = (baseAngleRadians + max(0, now - phaseAnchorTime) * activeSpeedRadiansPerSec)
+                .truncatingRemainder(dividingBy: 2.0 * .pi)
+        }
+        phaseAnchorTime = now
+    }
+
+    var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: isPaused)) { timeline in
-            let now = timeline.date.timeIntervalSinceReferenceDate
-            let currentPauseDuration = pausedSince.map { timeline.date.timeIntervalSince($0) } ?? 0
-            let effectiveTime = max(0, now - accumulatedPausedSeconds - currentPauseDuration)
-            let speedRadiansPerSec = isFeverMode ? 0.44 : 0.24
-            let revolvingAngle = effectiveTime * speedRadiansPerSec
+            let elapsed = isPaused ? 0 : max(0, timeline.date.timeIntervalSinceReferenceDate - phaseAnchorTime)
+            let revolvingAngle = baseAngleRadians + elapsed * activeSpeedRadiansPerSec
             let slotCount = StationQueuesView.revolvingCircleCapacity
             let stepRad = (2.0 * .pi) / Double(slotCount)
 
@@ -741,11 +748,18 @@ private struct RevolvingCarouselPawnsLayer: View {
             }
             .allowsHitTesting(false)
         }
+        .onAppear {
+            phaseAnchorTime = Date.timeIntervalSinceReferenceDate
+            activeSpeedRadiansPerSec = isFeverMode ? 0.44 : 0.24
+        }
+        .onChange(of: isPaused) { wasPaused, _ in
+            commitPhaseAndAnchor(at: Date.timeIntervalSinceReferenceDate, wasPaused: wasPaused)
+        }
+        .onChange(of: isFeverMode) { _, newFever in
+            commitPhaseAndAnchor(at: Date.timeIntervalSinceReferenceDate, wasPaused: isPaused)
+            activeSpeedRadiansPerSec = newFever ? 0.44 : 0.24
+        }
         .task(id: activityKey) {
-            if let since = pausedSince {
-                accumulatedPausedSeconds += max(0, Date().timeIntervalSince(since))
-                pausedSince = nil
-            }
             if isIdlePaused {
                 isIdlePaused = false
             }
@@ -758,7 +772,6 @@ private struct RevolvingCarouselPawnsLayer: View {
             }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard !Task.isCancelled, !hasStrictBoardingGate, !circlePassengers.isEmpty else { return }
-            pausedSince = Date()
             isIdlePaused = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in

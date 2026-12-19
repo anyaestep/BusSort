@@ -875,6 +875,7 @@ public final class GameViewModel {
             duration: transitDuration
         )
         activeBusTransits.append(transit)
+        TactileFeedbackEngine.shared.prepareBoardingHaptics()
         let gen = sessionGenerationID
         let transitBusID = bus.id
         transitTasks[transitBusID]?.cancel()
