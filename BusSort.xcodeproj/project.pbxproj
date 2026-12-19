@@ -33,6 +33,7 @@
 		A100010F2B00000000000001 /* BusDrivingTransitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100020F2B00000000000001 /* BusDrivingTransitView.swift */; };
 		A10001102B00000000000001 /* LevelAndSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002102B00000000000001 /* LevelAndSettingsSheet.swift */; };
 		A10001112B00000000000001 /* GameGuideSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002112B00000000000001 /* GameGuideSheet.swift */; };
+		A10001122B00000000000001 /* PerformanceTelemetryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002122B00000000000001 /* PerformanceTelemetryManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -64,6 +65,7 @@
 		A100020F2B00000000000001 /* BusDrivingTransitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BusDrivingTransitView.swift; sourceTree = "<group>"; };
 		A10002102B00000000000001 /* LevelAndSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LevelAndSettingsSheet.swift; sourceTree = "<group>"; };
 		A10002112B00000000000001 /* GameGuideSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameGuideSheet.swift; sourceTree = "<group>"; };
+		A10002122B00000000000001 /* PerformanceTelemetryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceTelemetryManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -121,6 +123,7 @@
 			isa = PBXGroup;
 			children = (
 				A10002042B00000000000001 /* TactileFeedbackEngine.swift */,
+				A10002122B00000000000001 /* PerformanceTelemetryManager.swift */,
 				A10002052B00000000000001 /* GameStateTypes.swift */,
 				A10002062B00000000000001 /* LotGameplayRules.swift */,
 				A10000122B00000000000001 /* LevelGenerator.swift */,
@@ -236,6 +239,7 @@
 				A10001022B00000000000001 /* LevelConfigModels.swift in Sources */,
 				A10001032B00000000000001 /* PersistenceModels.swift in Sources */,
 				A10001042B00000000000001 /* TactileFeedbackEngine.swift in Sources */,
+				A10001122B00000000000001 /* PerformanceTelemetryManager.swift in Sources */,
 				A10001052B00000000000001 /* GameStateTypes.swift in Sources */,
 				A10001062B00000000000001 /* LotGameplayRules.swift in Sources */,
 				A10000022B00000000000001 /* LevelGenerator.swift in Sources */,

@@ -3056,4 +3056,107 @@ struct BusSortTests {
         vmB.activateBooster(.vipAirlift)
         #expect(vmB.status == .won)
     }
+
+    @Test("PerformanceTelemetryManager stays zero-cost when OFF, records metrics when ON, and exports valid JSON")
+    @MainActor
+    func testPerformanceTelemetryLifecycleAndExport() throws {
+        let suiteName = "BusSortTest.Telemetry.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("BusSortTelemetryTest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let manager = PerformanceTelemetryManager(
+            storageKey: "test.debugMode",
+            storageDefaults: defaults,
+            autoStartIfPersisted: false
+        )
+        let vm = GameViewModel(levelNumber: 1, animationsEnabled: false, persistenceEnabled: false)
+        let context = vm.makeTelemetryContext()
+
+        // Default OFF: zero samples or events recorded
+        #expect(manager.isDebugModeEnabled == false)
+        manager.recordRender(.lotGrid)
+        manager.recordEvent(category: "test", detail: "ignored")
+        manager.captureSampleNow()
+        #expect(manager.sampleCount == 0)
+        #expect(manager.eventCount == 0)
+
+        // Turn ON: captures counters, events, CPU/memory metrics, and persists JSON report cleanly
+        manager.isDebugModeEnabled = true
+        defer { manager.isDebugModeEnabled = false }
+        manager.recordRender(.lotGrid)
+        manager.recordRender(.holdingBays)
+        manager.recordRender(.carouselCanvas)
+        manager.recordRender(.hapticFired)
+        manager.recordEvent(category: "boardingStart", detail: "docked=1")
+        manager.captureSampleNow()
+
+        #expect(manager.sampleCount == 1)
+        #expect(manager.eventCount == 1)
+        #expect(manager.recentLotRendersPerSec == 1)
+        #expect(manager.recentBayRendersPerSec == 1)
+        #expect(manager.recentCarouselRendersPerSec == 1)
+        #expect(manager.recentHapticCount == 1)
+        #expect(manager.memoryFootprintMB > 0)
+        #expect(manager.cpuUsagePercent >= 0)
+
+        let export = manager.exportReportToDisk(context: context, directoryOverride: tempDir)
+        let fileURL = try #require(export.localURL)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+        let decoded = try JSONDecoder().decode(TelemetryReport.self, from: Data(contentsOf: fileURL))
+        #expect(decoded.gameContext.levelNumber == context.levelNumber)
+        #expect(decoded.summary.sampleCount == 1)
+        #expect(decoded.summary.totalRenderCounts["lotGrid"] == 1)
+        #expect(decoded.summary.totalRenderCounts["hapticFired"] == 1)
+        #expect(decoded.events.count == 1)
+
+        manager.resetTelemetry()
+        #expect(manager.sampleCount == 0)
+        #expect(manager.eventCount == 0)
+        #expect(manager.recentHapticCount == 0)
+    }
+
+    @Test("Thermal hardening guardrails remove hot-path shadows, apply Equatable diffing, and pause carousel on serious thermal state")
+    func testOffscreenShadowsRemovedAndThermalPauseEnabled() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let transitSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/BusDrivingTransitView.swift"),
+            encoding: .utf8
+        )
+        let transitCode = transitSource.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        #expect(!transitCode.contains { $0.contains(".shadow(") })
+
+        let lotFeaturesSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/LotFeatureViews.swift"),
+            encoding: .utf8
+        )
+        let lotCode = lotFeaturesSource.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        // Only the explicit blocker/expired halo inside ParkingLotBusView may remain; zero tile shadows
+        let lotShadowCount = lotCode.filter { $0.contains(".shadow(") }.count
+        #expect(lotShadowCount <= 2)
+        #expect(lotFeaturesSource.contains("struct ParkingLotBusView: View, Equatable"))
+        #expect(lotFeaturesSource.contains("struct MovingRunwayTrackView: View, Equatable"))
+
+        let stationSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/StationQueuesView.swift"),
+            encoding: .utf8
+        )
+        #expect(stationSource.contains("struct PromenadeTroughView: View, Equatable"))
+        #expect(stationSource.contains("struct RevolvingCarouselPawnsLayer: View, Equatable"))
+        #expect(stationSource.contains("thermalStateDidChangeNotification"))
+        #expect(stationSource.contains("isThermallyConstrained"))
+
+        let telemetrySource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Engine/PerformanceTelemetryManager.swift"),
+            encoding: .utf8
+        )
+        #expect(telemetrySource.contains("vm_deallocate"))
+        #expect(telemetrySource.contains("@ObservationIgnored private var isRecordingActive: Bool"))
+    }
 }

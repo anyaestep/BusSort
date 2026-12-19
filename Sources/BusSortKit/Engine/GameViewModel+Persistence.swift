@@ -111,7 +111,7 @@ extension GameViewModel {
 
         persistenceTask?.cancel()
         persistenceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 650_000_000)
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard let self, !Task.isCancelled else { return }
             let latest = self.buildSavedGameProgressSnapshot()
             let encodedData = await Task.detached(priority: .utility) {
@@ -119,6 +119,7 @@ extension GameViewModel {
             }.value
             guard !Task.isCancelled, let encodedData else { return }
             GameProgressStore.saveEncoded(encodedData, key: self.storageKey, defaults: self.storageDefaults)
+            PerformanceTelemetryManager.shared.recordRender(.autosave)
         }
     }
 

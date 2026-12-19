@@ -78,6 +78,7 @@ public struct HoldingBaysView: View {
     }
 
     public var body: some View {
+        let _ = PerformanceTelemetryManager.shared.recordRender(.holdingBays)
         GeometryReader { geo in
             let w = max(280, geo.size.width)
             let h = max(84, geo.size.height)
@@ -413,6 +414,7 @@ private struct BoardingPassengerFlightView: View, Animatable {
         let edgeFade = t < 0.12 ? (t / 0.12) : (t > 0.88 ? ((1.0 - t) / 0.12) : 1.0)
 
         CutePassengerPawnView(color: color, size: 19.0, isMatchingBay: true)
+            .drawingGroup()
             .scaleEffect(scale)
             .opacity(max(0.0, min(1.0, edgeFade)))
             .position(x: px, y: py)

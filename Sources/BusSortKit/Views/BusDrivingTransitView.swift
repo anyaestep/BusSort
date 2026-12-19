@@ -297,22 +297,31 @@ private struct BusDrivingTransitView: View, Animatable {
                 let activeScale = baseScale * (1.0 + 0.18 * lift)
                 let angleDeg = Self.lerpShortestDegrees(from: g.startAngleDeg, to: g.targetAngleDeg, t: t)
 
-                UniformBusSpriteView(
-                    color: transit.color,
-                    secondaryColor: transit.secondaryColor,
-                    capacity: transit.capacity,
-                    thickness: g.busThickness,
-                    length: g.busLength,
-                    isWildcard: isWildcard,
-                    hasAdoptedWildcardColor: hasAdoptedWildcardColor,
-                    isRearCabinLocked: transit.secondaryColor != nil,
-                    uprightCounterRotation: .degrees(-angleDeg),
-                    style: busVisualStyle
-                )
-                .rotationEffect(.degrees(angleDeg))
-                .scaleEffect(activeScale)
-                .shadow(color: Theme.gold.opacity(0.45 * lift), radius: 10 * lift, y: 0)
-                .shadow(color: Theme.ink.opacity(0.26), radius: 4 + 10 * lift, y: 3 + 12 * lift)
+                ZStack {
+                    Ellipse()
+                        .fill(Theme.ink.opacity(max(0.06, 0.20 * (1.0 - lift * 0.45))))
+                        .frame(
+                            width: g.busThickness * (0.95 + 0.16 * lift),
+                            height: g.busLength * (0.85 + 0.08 * lift)
+                        )
+                        .rotationEffect(.degrees(angleDeg))
+                        .offset(y: 4 + 14 * lift)
+
+                    UniformBusSpriteView(
+                        color: transit.color,
+                        secondaryColor: transit.secondaryColor,
+                        capacity: transit.capacity,
+                        thickness: g.busThickness,
+                        length: g.busLength,
+                        isWildcard: isWildcard,
+                        hasAdoptedWildcardColor: hasAdoptedWildcardColor,
+                        isRearCabinLocked: transit.secondaryColor != nil,
+                        uprightCounterRotation: .degrees(-angleDeg),
+                        style: busVisualStyle
+                    )
+                    .rotationEffect(.degrees(angleDeg))
+                    .scaleEffect(activeScale)
+                }
                 .position(x: px, y: py)
             } else if let path = g.smoothedPath {
                 // Normal Drive: precomputed corner-filleted polyline -> `-35°` nose-first into bay
@@ -334,10 +343,6 @@ private struct BusDrivingTransitView: View, Animatable {
                                         ? Theme.gold.opacity(0.82 - Double(trailIdx) * 0.18)
                                         : Theme.slot.opacity(0.48 - Double(trailIdx) * 0.12)
                                 )
-                                .shadow(
-                                    color: isFeverMode ? Theme.gold.opacity(0.45) : .clear,
-                                    radius: isFeverMode ? 2.5 : 0
-                                )
                                 .frame(width: 5.5 - CGFloat(trailIdx) * 1.1, height: 5.5 - CGFloat(trailIdx) * 1.1)
                                 .position(trailPt)
                         }
@@ -357,7 +362,6 @@ private struct BusDrivingTransitView: View, Animatable {
                     )
                     .rotationEffect(.degrees(blendedAngleDeg))
                     .scaleEffect(activeScale)
-                    .shadow(color: Theme.ambientShadow, radius: 4, x: 0, y: 3)
                     .position(sampled.point)
                 }
             }

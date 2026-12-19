@@ -78,6 +78,7 @@ public struct StationQueuesView: View {
     }
 
     public var body: some View {
+        let _ = PerformanceTelemetryManager.shared.recordRender(.stationQueues)
         GeometryReader { geo in
             let w = max(280, geo.size.width)
             let h = max(130, geo.size.height)
@@ -173,6 +174,7 @@ public struct StationQueuesView: View {
                     hasStrictBoardingGate: hasStrictBoardingGate,
                     boardingGateWindow: boardingGateWindow
                 )
+                .equatable()
                 .zIndex(300)
 
                 // 3b. Active Queue Indicator Badges tucked cleanly above the horizontal wing chutes
@@ -651,7 +653,7 @@ private struct FeederChutePawnsLayer: View, Equatable {
 /// Single-Canvas animated carousel ring for `circlePassengers`.
 /// Pauses automatically on Strict Boarding Gate levels, when empty, during Low Power Mode / Reduce Motion,
 /// after 4s of inactivity, or when the app is inactive/backgrounded so iOS displays sleep at 0 Hz when idle.
-private struct RevolvingCarouselPawnsLayer: View {
+private struct RevolvingCarouselPawnsLayer: View, Equatable {
     let circlePassengers: [Passenger]
     let activeBayColors: Set<PassengerColor>
     let circleCenter: CGPoint
@@ -661,9 +663,21 @@ private struct RevolvingCarouselPawnsLayer: View {
     let hasStrictBoardingGate: Bool
     let boardingGateWindow: Int
 
+    static func == (lhs: RevolvingCarouselPawnsLayer, rhs: RevolvingCarouselPawnsLayer) -> Bool {
+        lhs.circlePassengers == rhs.circlePassengers &&
+        lhs.activeBayColors == rhs.activeBayColors &&
+        lhs.circleCenter == rhs.circleCenter &&
+        lhs.circleRadius == rhs.circleRadius &&
+        lhs.figureSize == rhs.figureSize &&
+        lhs.isFeverMode == rhs.isFeverMode &&
+        lhs.hasStrictBoardingGate == rhs.hasStrictBoardingGate &&
+        lhs.boardingGateWindow == rhs.boardingGateWindow
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var isThermallyConstrained: Bool = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     @State private var isIdlePaused: Bool = false
     @State private var baseAngleRadians: Double = 0
     @State private var phaseAnchorTime: TimeInterval = Date.timeIntervalSinceReferenceDate
@@ -702,6 +716,7 @@ private struct RevolvingCarouselPawnsLayer: View {
             || scenePhase != .active
             || reduceMotion
             || isLowPowerMode
+            || isThermallyConstrained
             || isIdlePaused
     }
 
@@ -721,6 +736,7 @@ private struct RevolvingCarouselPawnsLayer: View {
             let stepRad = (2.0 * .pi) / Double(slotCount)
 
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, _ in
+                PerformanceTelemetryManager.shared.recordRender(.carouselCanvas)
                 var rows: [PositionedRow] = []
                 rows.reserveCapacity(circlePassengers.count)
 
@@ -795,6 +811,9 @@ private struct RevolvingCarouselPawnsLayer: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            isThermallyConstrained = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         }
     }
 }
@@ -1058,21 +1077,14 @@ private struct MiniSinglePawnView: View {
         let hasActiveVIPTimer = isVIPRider && (vipMovesRemaining ?? 0) > 0
 
         ZStack {
-            // Subtle warm golden halo/glow behind active VIP riders
+            // Flat golden halo behind active VIP riders
             if hasActiveVIPTimer {
                 Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Theme.gold.opacity(0.45), Theme.gold.opacity(0.0)],
-                            center: .center,
-                            startRadius: size * 0.12,
-                            endRadius: size * 0.78
-                        )
-                    )
-                    .frame(width: size * 1.45, height: size * 1.45)
+                    .fill(Theme.gold.opacity(0.28))
+                    .frame(width: size * 1.38, height: size * 1.38)
             }
 
-            // Sculpted matte-enamel shoulders with crisp ink border for sharp readability
+            // Flat matte-enamel shoulders (zero per-frame gradient shaders)
             UnevenRoundedRectangle(
                 topLeadingRadius: bodyW * 0.5,
                 bottomLeadingRadius: bodyW * 0.22,
@@ -1080,13 +1092,7 @@ private struct MiniSinglePawnView: View {
                 topTrailingRadius: bodyW * 0.5,
                 style: .continuous
             )
-            .fill(
-                LinearGradient(
-                    colors: [color.primaryColor, color.deepShadowColor],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+            .fill(color.accentColor)
             .overlay(
                 UnevenRoundedRectangle(
                     topLeadingRadius: bodyW * 0.5,
@@ -1103,15 +1109,14 @@ private struct MiniSinglePawnView: View {
             .frame(width: bodyW, height: bodyH)
             .offset(y: size * 0.24)
 
-            // Crisp matte-enamel head with top-left light falloff & soft color-matched rim
+            // Crisp flat clay head + specular highlight ellipse
             Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [color.highlightColor, color.primaryColor, color.accentColor],
-                        center: UnitPoint(x: 0.32, y: 0.28),
-                        startRadius: head * 0.04,
-                        endRadius: head * 0.68
-                    )
+                .fill(color.primaryColor)
+                .overlay(
+                    Ellipse()
+                        .fill(color.highlightColor.opacity(0.65))
+                        .frame(width: head * 0.36, height: head * 0.24)
+                        .offset(x: -head * 0.14, y: -head * 0.18)
                 )
                 .overlay(
                     Circle()
@@ -1128,7 +1133,6 @@ private struct MiniSinglePawnView: View {
                 Image(systemName: "crown.fill")
                     .font(.system(size: max(6.5, size * 0.44), weight: .bold))
                     .foregroundStyle(Theme.gold)
-                    .shadow(color: Color(red: 0.48, green: 0.28, blue: 0.02).opacity(0.45), radius: 1.0, y: 0.5)
                     .offset(y: -size * 0.54)
             }
 

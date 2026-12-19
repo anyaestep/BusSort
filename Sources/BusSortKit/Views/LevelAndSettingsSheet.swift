@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum MenuSheetTab: String, CaseIterable, Identifiable {
     case settings = "Settings"
@@ -18,6 +19,11 @@ struct LevelAndCapacitySettingsSheet: View {
     @State private var initialCapacityFilter: Set<Int> = []
     @State private var didSelectExplicitLevel = false
     @State private var lockedLevelHint: String? = nil
+    @State private var showingTelemetryExporter = false
+    @State private var telemetryExportDoc = TelemetryReportDocument()
+    @State private var telemetryExportFilename = "BusSort-Telemetry.json"
+    @State private var lastExportedFileURL: URL? = nil
+    @State private var telemetryStatusBanner: String? = nil
 
     private let chapterSize = 20
 
@@ -146,6 +152,19 @@ struct LevelAndCapacitySettingsSheet: View {
             }
             .overlay {
                 SensoryFeedbackBridgeView(isActive: true)
+            }
+            .fileExporter(
+                isPresented: $showingTelemetryExporter,
+                document: telemetryExportDoc,
+                contentType: .json,
+                defaultFilename: telemetryExportFilename
+            ) { result in
+                switch result {
+                case .success(let url):
+                    telemetryStatusBanner = "Exported \(url.lastPathComponent) to iCloud Drive."
+                case .failure:
+                    telemetryStatusBanner = "Export cancelled — copy remains in Files app (Telemetry folder)."
+                }
             }
         }
         .presentationDetents([.medium, .large])
@@ -403,6 +422,20 @@ struct LevelAndCapacitySettingsSheet: View {
                         }
                     }
                 }
+
+                Divider()
+
+                // DEBUG MODE & PERFORMANCE TELEMETRY
+                PerformanceTelemetrySettingsCard(
+                    viewModel: viewModel,
+                    lastExportedFileURL: $lastExportedFileURL,
+                    telemetryStatusBanner: $telemetryStatusBanner,
+                    onRequestFileExport: { doc, filename in
+                        telemetryExportDoc = doc
+                        telemetryExportFilename = filename
+                        showingTelemetryExporter = true
+                    }
+                )
 
                 Divider()
 
@@ -668,5 +701,152 @@ struct LevelAndCapacitySettingsSheet: View {
                 .padding(.vertical, 12)
             }
         }
+    }
+}
+
+/// Settings card controlling opt-in Debug Mode & Telemetry, live diagnostics, and 1-tap iCloud Drive export.
+private struct PerformanceTelemetrySettingsCard: View {
+    var viewModel: GameViewModel
+    @Binding var lastExportedFileURL: URL?
+    @Binding var telemetryStatusBanner: String?
+    let onRequestFileExport: (TelemetryReportDocument, String) -> Void
+
+    private var telemetry: PerformanceTelemetryManager { PerformanceTelemetryManager.shared }
+
+    private var thermalTint: Color {
+        switch telemetry.thermalRawValue {
+        case 0: return Theme.positive
+        case 1: return Theme.gold
+        case 2: return Theme.dangerAmber
+        default: return Color(red: 0.90, green: 0.22, blue: 0.24)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.orange.opacity(0.16))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "gauge.with.dots.needle.67percent")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.orange)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Debug Mode & Telemetry")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                    Text("Track thermal state, CPU, RAM, FPS & redraws")
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 4)
+
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { telemetry.isDebugModeEnabled },
+                        set: { telemetry.isDebugModeEnabled = $0 }
+                    )
+                )
+                .labelsHidden()
+                .tint(.orange)
+            }
+
+            if telemetry.isDebugModeEnabled {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    telemetryMetricPill(value: telemetry.thermalStateLabel, caption: "Thermal", tint: thermalTint)
+                    telemetryMetricPill(value: String(format: "%.0f%%", telemetry.cpuUsagePercent), caption: "CPU", tint: .blue)
+                    telemetryMetricPill(value: String(format: "%.0f MB", telemetry.memoryFootprintMB), caption: "RAM", tint: .purple)
+                    telemetryMetricPill(value: String(format: "%.0f", telemetry.fpsEstimate), caption: "FPS", tint: .green)
+                    telemetryMetricPill(
+                        value: "\(telemetry.recentLotRendersPerSec)/\(telemetry.recentBayRendersPerSec)/\(telemetry.recentCarouselRendersPerSec)",
+                        caption: "Lot/Bay/Ring",
+                        tint: .secondary
+                    )
+                    telemetryMetricPill(value: "\(telemetry.recentHapticCount)", caption: "Haptics", tint: .orange)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        let result = telemetry.exportReportToDisk(context: viewModel.makeTelemetryContext())
+                        lastExportedFileURL = result.localURL
+                        telemetryStatusBanner = result.statusMessage
+                        onRequestFileExport(result.document, result.filename)
+                    } label: {
+                        Label("Save to iCloud", systemImage: "icloud.and.arrow.up")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8.5)
+                            .background(Capsule().fill(Theme.accent))
+                    }
+                    .buttonStyle(.plain)
+
+                    if let shareURL = lastExportedFileURL {
+                        ShareLink(item: shareURL) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Theme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8.5)
+                                .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                        }
+                    }
+
+                    Button {
+                        telemetry.resetTelemetry()
+                        lastExportedFileURL = nil
+                        telemetryStatusBanner = "Telemetry counters cleared."
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8.5)
+                            .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("\(telemetry.sampleCount) samples • \(telemetry.eventCount) events buffered")
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let msg = telemetryStatusBanner ?? telemetry.lastExportMessage {
+                Text(msg)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(telemetry.isDebugModeEnabled ? Color.orange.opacity(0.08) : Color.secondary.opacity(0.09))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(telemetry.isDebugModeEnabled ? Color.orange.opacity(0.38) : Color.clear, lineWidth: 1.2)
+                )
+        )
+    }
+
+    private func telemetryMetricPill(value: String, caption: String, tint: Color) -> some View {
+        VStack(spacing: 1) {
+            Text(value)
+                .font(.system(size: 11.5, weight: .black, design: .monospaced))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(caption)
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.10)))
     }
 }

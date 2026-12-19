@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Renders one in-lot vehicle (surface or underground) with style-aware depth, focus/hint/timer states, and tap handling.
-struct ParkingLotBusView: View {
+struct ParkingLotBusView: View, Equatable {
     let bus: Bus
     let cellSize: CGFloat
     let activeStyle: BusVisualStyle
@@ -13,6 +13,19 @@ struct ParkingLotBusView: View {
     let isVIPModeActive: Bool
     let isRecentlySurfaced: Bool
     let onTap: () -> Void
+
+    static func == (lhs: ParkingLotBusView, rhs: ParkingLotBusView) -> Bool {
+        lhs.bus == rhs.bus &&
+        lhs.cellSize == rhs.cellSize &&
+        lhs.activeStyle == rhs.activeStyle &&
+        lhs.isBlockedTap == rhs.isBlockedTap &&
+        lhs.isBlocker == rhs.isBlocker &&
+        lhs.isHinted == rhs.isHinted &&
+        lhs.isExpired == rhs.isExpired &&
+        lhs.hasBlockedFocus == rhs.hasBlockedFocus &&
+        lhs.isVIPModeActive == rhs.isVIPModeActive &&
+        lhs.isRecentlySurfaced == rhs.isRecentlySurfaced
+    }
 
     var body: some View {
         let bounds = bus.gridBounds
@@ -184,18 +197,20 @@ struct ParkingLotBusView: View {
 }
 
 /// Static curb/planter obstacle tile (Levels 10+).
-struct PlanterObstacleTileView: View {
+struct PlanterObstacleTileView: View, Equatable {
     let tileSize: CGFloat
 
     var body: some View {
         ZStack {
+            RoundedRectangle(cornerRadius: tileSize * 0.28, style: .continuous)
+                .fill(Color(red: 0.62, green: 0.66, blue: 0.72).opacity(0.65))
+                .offset(y: 1.3)
             RoundedRectangle(cornerRadius: tileSize * 0.28, style: .continuous)
                 .fill(Color(red: 0.78, green: 0.81, blue: 0.85))
                 .overlay(
                     RoundedRectangle(cornerRadius: tileSize * 0.28, style: .continuous)
                         .strokeBorder(Theme.ink.opacity(0.35), lineWidth: 1.0)
                 )
-                .shadow(color: Theme.ambientShadow, radius: 2, y: 1)
             Circle()
                 .fill(
                     RadialGradient(
@@ -408,7 +423,7 @@ struct LotArchitecturalPadView: View, Equatable {
 
 /// Soft Clay 2.5D Garage Tunnel tile (Levels 28+): shows exit arch facing `tunnel.direction`,
 /// next queued bus color peek, upright blue count pill, or closed matte shutter slats when empty.
-struct GarageTunnelTileView: View {
+struct GarageTunnelTileView: View, Equatable {
     let tunnel: GarageTunnel
     let tileSize: CGFloat
     let isRecentlySpawned: Bool
@@ -433,7 +448,6 @@ struct GarageTunnelTileView: View {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(Color(red: 0.64, green: 0.68, blue: 0.76))
                 .offset(y: 2.2)
-                .shadow(color: Theme.ambientShadow, radius: 2.2, y: 1.5)
 
             // Pastel top housing with white rim
             RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -486,7 +500,6 @@ struct GarageTunnelTileView: View {
                         Image(systemName: "chevron.up")
                             .font(.system(size: max(6.0, tileSize * 0.28), weight: .black))
                             .foregroundStyle(.white)
-                            .shadow(color: Color.black.opacity(0.35), radius: 1, y: 0.5)
 
                         if let peekColor = nextColor {
                             Capsule()
@@ -521,7 +534,6 @@ struct GarageTunnelTileView: View {
                                 Capsule().strokeBorder(Color.white, lineWidth: 1.0)
                             )
                     )
-                    .shadow(color: Theme.ambientShadow, radius: 1.5, y: 0.8)
                     .offset(x: 3.0, y: -3.0)
             }
         }
@@ -533,7 +545,7 @@ struct GarageTunnelTileView: View {
 
 /// Color-Keyed Barrier gate tile (Levels 22+): bright pastel clay pedestal with color-matched border,
 /// inner gradient core, diagonal white sheen bars, and upright `key.fill` icon.
-struct ColorBarrierTileView: View {
+struct ColorBarrierTileView: View, Equatable {
     let color: PassengerColor
     let tileSize: CGFloat
     let isBlocked: Bool
@@ -560,12 +572,7 @@ struct ColorBarrierTileView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .strokeBorder(color.primaryColor, lineWidth: 1.5)
-                )
-                .shadow(
-                    color: color.primaryColor.opacity(isBlocked ? 0.58 : 0.32),
-                    radius: isBlocked ? 5.5 : 3.0,
-                    y: 1.2
+                        .strokeBorder(color.primaryColor, lineWidth: isBlocked ? 2.2 : 1.5)
                 )
 
             // Inner gradient core with 2 diagonal 45° white sheen bars
@@ -595,7 +602,6 @@ struct ColorBarrierTileView: View {
             Image(systemName: "key.fill")
                 .font(.system(size: max(7.0, tileSize * 0.42), weight: .black))
                 .foregroundStyle(.white)
-                .shadow(color: color.deepShadowColor.opacity(0.55), radius: 1.2, y: 0.6)
 
             // Blocked pulse white ring
             if isBlocked {
@@ -610,7 +616,7 @@ struct ColorBarrierTileView: View {
 }
 
 /// Champagne-gold coupler bridge joining two Linked Tandem surface buses (Levels 45+).
-struct LinkedTandemBridgeView: View {
+struct LinkedTandemBridgeView: View, Equatable {
     let centerA: CGPoint
     let centerB: CGPoint
     let cellSize: CGFloat
@@ -644,7 +650,6 @@ struct LinkedTandemBridgeView: View {
                         .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0)
                 )
                 .frame(width: bridgeLength, height: bridgeHeight)
-                .shadow(color: Theme.ambientShadow, radius: 2.0, y: 1.2)
                 .rotationEffect(angle)
 
             // Upright 9.5pt white circle medallion with gold/amber rim and link symbol
@@ -655,7 +660,6 @@ struct LinkedTandemBridgeView: View {
                         Circle()
                             .strokeBorder(accentTone, lineWidth: 1.2)
                     )
-                    .shadow(color: Theme.ambientShadow, radius: 1.5, y: 0.8)
 
                 Image(systemName: "link")
                     .font(.system(size: 5.8, weight: .black))
@@ -672,10 +676,14 @@ struct LinkedTandemBridgeView: View {
 
 /// Recessed motorized Moving Runway shuttle conveyor track (Levels 20+):
 /// Renders metallic rails, perpendicular slate bed, per-cell directional chevrons, and gold/slate end bumpers.
-struct MovingRunwayTrackView: View {
+struct MovingRunwayTrackView: View, Equatable {
     let runway: MovingRunway
     let cellSize: CGFloat
     let onTap: () -> Void
+
+    static func == (lhs: MovingRunwayTrackView, rhs: MovingRunwayTrackView) -> Bool {
+        lhs.runway == rhs.runway && lhs.cellSize == rhs.cellSize
+    }
 
     var body: some View {
         if let bounds = trackBounds {
@@ -723,7 +731,6 @@ struct MovingRunwayTrackView: View {
                     Image(systemName: "chevron.up")
                         .font(.system(size: max(6.5, cellSize * 0.30), weight: .heavy))
                         .foregroundStyle(Theme.track.opacity(0.74))
-                        .shadow(color: Theme.ink.opacity(0.20), radius: 0.6, y: 0.5)
                         .rotationEffect(runway.direction.rotationAngle)
                         .position(x: localX, y: localY)
                 }
@@ -797,7 +804,7 @@ struct MovingRunwayTrackView: View {
 
 /// Alternating Phase Gate tile (Levels 32+ & Phase Crossroads):
 /// Toggles between GREEN (recessed pass-through deck rails) and RED (solid clay stop barricade) after every valid bus dispatch.
-struct PhaseGateTileView: View {
+struct PhaseGateTileView: View, Equatable {
     let gate: PhaseGate
     let tileSize: CGFloat
     let isBlocked: Bool
@@ -821,7 +828,6 @@ struct PhaseGateTileView: View {
                     .fill(openGreen)
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.92), lineWidth: 1.0))
                     .frame(width: max(6.5, tileSize * 0.38), height: max(6.5, tileSize * 0.38))
-                    .shadow(color: openGreen.opacity(0.45), radius: 2.0)
             } else {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .fill(Color(red: 0.62, green: 0.14, blue: 0.18).opacity(0.76))
@@ -837,18 +843,12 @@ struct PhaseGateTileView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.35)
-                    )
-                    .shadow(
-                        color: closedRed.opacity(isBlocked ? 0.62 : 0.34),
-                        radius: isBlocked ? 5.0 : 2.6,
-                        y: 1.2
+                            .strokeBorder(Color.white.opacity(0.92), lineWidth: isBlocked ? 2.0 : 1.35)
                     )
 
                 Image(systemName: "xmark")
                     .font(.system(size: max(7.0, tileSize * 0.42), weight: .black))
                     .foregroundStyle(.white)
-                    .shadow(color: Color.black.opacity(0.32), radius: 1.0, y: 0.5)
             }
 
             if isBlocked {
@@ -867,7 +867,7 @@ struct PhaseGateTileView: View {
 
 /// Floor-mounted pressure switch plate seated beneath a holding bus (Levels 38+ & Bridge Lockdown).
 /// Uses a bright color-coded perimeter frame protruding slightly past bus edges so links stay unmistakable.
-struct PressurePlateTileView: View {
+struct PressurePlateTileView: View, Equatable {
     let bridge: PressureBridge
     let tileSize: CGFloat
     let isPressed: Bool
@@ -883,7 +883,6 @@ struct PressurePlateTileView: View {
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(tint.opacity(isPressed ? 0.98 : 0.78), lineWidth: isPressed ? 2.2 : 1.5)
                 )
-                .shadow(color: isPressed ? tint.opacity(0.40) : .clear, radius: 3.0)
 
             RoundedRectangle(cornerRadius: max(2.0, corner * 0.55), style: .continuous)
                 .fill(Theme.road.opacity(isPressed ? 0.42 : 0.28))
@@ -901,7 +900,7 @@ struct PressurePlateTileView: View {
 
 /// Drawbridge lane tile linked to `PressurePlateTileView` (Levels 38+ & Bridge Lockdown):
 /// Solid color-railed deck planks when held open; recessed dark hazard chasm when retracted.
-struct PressureBridgeTileView: View {
+struct PressureBridgeTileView: View, Equatable {
     let bridge: PressureBridge
     let tileSize: CGFloat
     let isOpen: Bool
@@ -941,9 +940,8 @@ struct PressureBridgeTileView: View {
                     .fill(Color(red: 0.18, green: 0.21, blue: 0.28).opacity(0.86))
                     .overlay(
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(tint, style: StrokeStyle(lineWidth: 1.8, dash: [3.2, 2.2]))
+                            .strokeBorder(tint, style: StrokeStyle(lineWidth: isBlocked ? 2.4 : 1.8, dash: [3.2, 2.2]))
                     )
-                    .shadow(color: tint.opacity(isBlocked ? 0.60 : 0.28), radius: isBlocked ? 5.0 : 2.5, y: 1.0)
 
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: max(7.0, tileSize * 0.40), weight: .black))
@@ -964,21 +962,25 @@ struct PressureBridgeTileView: View {
 
 /// Overlay badge rendered on top of the surface bus holding down a Pressure Plate so players
 /// always know dispatching that bus will retract its color-linked Pressure-Plate Bridge.
-struct PressurePlateAnchorBadgeView: View {
+struct PressurePlateAnchorBadgeView: View, Equatable {
     let color: PassengerColor
     let tileSize: CGFloat
 
     var body: some View {
         let badgeSize = max(14, tileSize * 0.72)
-        Circle()
-            .fill(color.primaryColor)
-            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.8))
-            .overlay(
-                Image(systemName: "arrow.down.to.line.compact")
-                    .font(.system(size: max(7, badgeSize * 0.54), weight: .black))
-                    .foregroundStyle(.white)
-            )
-            .frame(width: badgeSize, height: badgeSize)
-            .shadow(color: Theme.ambientShadow, radius: 2.0, y: 1.0)
+        ZStack {
+            Circle()
+                .fill(Color.black.opacity(0.22))
+                .offset(y: 1.0)
+            Circle()
+                .fill(color.primaryColor)
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.8))
+                .overlay(
+                    Image(systemName: "arrow.down.to.line.compact")
+                        .font(.system(size: max(7, badgeSize * 0.54), weight: .black))
+                        .foregroundStyle(.white)
+                )
+        }
+        .frame(width: badgeSize, height: badgeSize)
     }
 }

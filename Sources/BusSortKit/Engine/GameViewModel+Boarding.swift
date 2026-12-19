@@ -29,6 +29,10 @@ extension GameViewModel {
             isFeverMode = false
             feverProgress = max(0, feverProgress - 0.25)
         }
+        PerformanceTelemetryManager.shared.recordEvent(
+            category: "boardingEnd",
+            detail: "boarded=\(anyBoarded) departed=\(anyDeparted)"
+        )
         evaluateWinOrLossState()
         saveProgress()
     }
@@ -75,6 +79,7 @@ extension GameViewModel {
         }
 
         // Brief settle beat after bay arrival
+        PerformanceTelemetryManager.shared.recordEvent(category: "boardingStart", detail: "docked=\(dockedBusIndices.count)")
         let baseDelay: UInt64 = isFeverMode ? 35_000_000 : 55_000_000
         try? await Task.sleep(nanoseconds: baseDelay)
         guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return }
@@ -118,6 +123,7 @@ extension GameViewModel {
                     break
                 }
                 anyBoardedDuringTurn = true
+                PerformanceTelemetryManager.shared.recordRender(.boardingWave)
                 TactileFeedbackEngine.shared.playPassengerBoard(
                     stepIndex: boardingNoteIndex,
                     emitHaptic: !didEmitBoardingHapticThisTurn
@@ -167,6 +173,10 @@ extension GameViewModel {
             }
         }
 
+        PerformanceTelemetryManager.shared.recordEvent(
+            category: "boardingEnd",
+            detail: "boarded=\(anyBoardedDuringTurn) departed=\(anyDepartedDuringTurn)"
+        )
         evaluateWinOrLossState()
         saveProgress()
     }
@@ -184,6 +194,7 @@ extension GameViewModel {
         guard !readyBusIndices.isEmpty else { return false }
 
         TactileFeedbackEngine.shared.playBusDepart()
+        PerformanceTelemetryManager.shared.recordEvent(category: "busDepart", detail: "count=\(readyBusIndices.count)")
         try? await Task.sleep(nanoseconds: 75_000_000)
         guard !Task.isCancelled, gen == sessionGenerationID, status == .playing else { return false }
 
@@ -258,7 +269,9 @@ extension GameViewModel {
                     LotGameplayRules.compactCircleSlots(&circlePassengers)
                 }
 
-                LotGameplayRules.applyBoardedTriad(of: passenger.color, to: &buses[bestIdx])
+                mutateDockedBus(at: bestIdx) { bus in
+                    LotGameplayRules.applyBoardedTriad(of: passenger.color, to: &bus)
+                }
                 totalBoardedPassengers += LevelConfig.groupBatchSize
 
                 let baseCoin = 2 + (passenger.isVIP ? 6 : 0)

@@ -50,6 +50,7 @@ public struct ParkingLotGridView: View {
 
     @ViewBuilder
     private func lotContentsLayer(cellSize: CGFloat, gridWidth: CGFloat, gridHeight: CGFloat) -> some View {
+        let _ = PerformanceTelemetryManager.shared.recordRender(.lotGrid)
         let activeStyle = viewModel.busVisualStyle
         let inLotBuses = viewModel.lotBuses
         let hasBlockedFocus = viewModel.blockedBusID != nil
@@ -65,6 +66,7 @@ public struct ParkingLotGridView: View {
                         viewModel.tapRunway(runway.id)
                     }
                 )
+                .equatable()
                 .zIndex(0.10)
             }
 
@@ -81,6 +83,7 @@ public struct ParkingLotGridView: View {
                     tileSize: max(14, cellSize - 1.0),
                     isPressed: isOpen
                 )
+                .equatable()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     viewModel.tapPressureBridge(bridge.id)
@@ -94,6 +97,7 @@ public struct ParkingLotGridView: View {
                     isOpen: isOpen,
                     isBlocked: viewModel.blockedPressureBridgeID == bridge.id
                 )
+                .equatable()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     viewModel.tapPressureBridge(bridge.id)
@@ -103,6 +107,7 @@ public struct ParkingLotGridView: View {
 
                 if isOpen {
                     PressurePlateAnchorBadgeView(color: bridge.color, tileSize: cellSize)
+                        .equatable()
                         .position(x: px, y: py)
                         .allowsHitTesting(false)
                         .zIndex(2.60)
@@ -118,6 +123,7 @@ public struct ParkingLotGridView: View {
                     tileSize: max(13, cellSize - 1.8),
                     isBlocked: viewModel.blockedPhaseGateID == gate.id
                 )
+                .equatable()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     viewModel.tapPhaseGate(gate.id)
@@ -158,6 +164,7 @@ public struct ParkingLotGridView: View {
                 let ox = (CGFloat(obs.col) + 0.5) * cellSize
                 let oy = (CGFloat(obs.row) + 0.5) * cellSize
                 PlanterObstacleTileView(tileSize: max(12, cellSize - 3.0))
+                    .equatable()
                     .position(x: ox, y: oy)
                     .zIndex(0.85 + Double(obs.row) * 0.01)
             }
@@ -171,6 +178,7 @@ public struct ParkingLotGridView: View {
                     tileSize: max(13, cellSize - 2.0),
                     isBlocked: viewModel.blockedBarrierID == barrier.id
                 )
+                .equatable()
                 .contentShape(Rectangle())
                 .onTapGesture {
                     viewModel.tapBarrier(barrier.id)
@@ -189,6 +197,7 @@ public struct ParkingLotGridView: View {
                     tileSize: max(14, cellSize - 1.5),
                     isRecentlySpawned: viewModel.recentlySpawnedTunnelIDs.contains(tunnel.id)
                 )
+                .equatable()
                 .position(x: tx, y: ty)
                 .zIndex(0.85 + Double(tunnel.coord.row) * 0.01)
             }
@@ -211,6 +220,7 @@ public struct ParkingLotGridView: View {
                         _ = viewModel.tapBus(bus.id)
                     }
                 }
+                .equatable()
                 .transition(.identity)
             }
 
@@ -235,6 +245,7 @@ public struct ParkingLotGridView: View {
                     cellSize: cellSize,
                     isBlocked: viewModel.blockedLinkedGroupID == pair.groupID
                 )
+                .equatable()
                 .zIndex(2.50 + Double(maxRow) * 0.01)
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
             }

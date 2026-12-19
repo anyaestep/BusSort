@@ -17,6 +17,7 @@ public struct BusSortMainView: View {
     }
 
     public var body: some View {
+        let _ = PerformanceTelemetryManager.shared.recordRender(.mainBody)
         GeometryReader { screenGeo in
             let totalWidth = max(320, screenGeo.size.width)
             let totalHeight = max(640, screenGeo.size.height)
@@ -156,6 +157,12 @@ public struct BusSortMainView: View {
         .overlay {
             SensoryFeedbackBridgeView(isActive: !showingLevelSheet && !showingGuideSheet)
         }
+        .overlay(alignment: .bottomLeading) {
+            DebugTelemetryHUDView(onTapExport: {
+                menuSheetInitialTab = .settings
+                showingLevelSheet = true
+            })
+        }
         .sheet(isPresented: $showingLevelSheet) {
             LevelAndCapacitySettingsSheet(viewModel: viewModel, initialTab: menuSheetInitialTab)
         }
@@ -164,6 +171,7 @@ public struct BusSortMainView: View {
                 .presentationDetents([.medium, .large])
         }
         .onChange(of: scenePhase) { _, newPhase in
+            PerformanceTelemetryManager.shared.setAppActive(newPhase == .active)
             if newPhase == .inactive || newPhase == .background {
                 viewModel.saveProgress(immediate: true)
                 TactileFeedbackEngine.shared.suspendAudioIfNeeded()
@@ -964,5 +972,54 @@ struct SensoryFeedbackBridgeView: View {
                     return .error
                 }
             }
+    }
+}
+
+/// Compact floating diagnostics strip shown ONLY while Debug Mode is turned ON.
+private struct DebugTelemetryHUDView: View {
+    let onTapExport: () -> Void
+    private var telemetry: PerformanceTelemetryManager { PerformanceTelemetryManager.shared }
+
+    private var thermalColor: Color {
+        switch telemetry.thermalRawValue {
+        case 0: return Theme.positive
+        case 1: return Theme.gold
+        case 2: return Theme.dangerAmber
+        default: return Color(red: 0.90, green: 0.22, blue: 0.24)
+        }
+    }
+
+    var body: some View {
+        if telemetry.isDebugModeEnabled {
+            Button(action: onTapExport) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(thermalColor)
+                        .frame(width: 6, height: 6)
+                    Text(
+                        String(
+                            format: "%.0f FPS • %.0f%% • %.0fMB • L%d/B%d/C%d",
+                            telemetry.fpsEstimate,
+                            telemetry.cpuUsagePercent,
+                            telemetry.memoryFootprintMB,
+                            telemetry.recentLotRendersPerSec,
+                            telemetry.recentBayRendersPerSec,
+                            telemetry.recentCarouselRendersPerSec
+                        )
+                    )
+                    .font(.system(size: 9.0, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    Image(systemName: "icloud.and.arrow.up")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.black.opacity(0.72)))
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 8)
+            .padding(.bottom, 2)
+        }
     }
 }

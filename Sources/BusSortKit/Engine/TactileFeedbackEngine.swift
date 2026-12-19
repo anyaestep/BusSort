@@ -102,11 +102,26 @@ public final class TactileFeedbackEngine {
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
         guard isHapticsEnabled else { return false }
-        guard (now - lastTimestamp) >= minInterval else { return false }
+        let deltaLabel: String = lastTimestamp.isFinite
+            ? "\(Int(((now - lastTimestamp) * 1000).rounded()))ms"
+            : "first"
+        guard (now - lastTimestamp) >= minInterval else {
+            PerformanceTelemetryManager.shared.recordRender(.hapticSuppressed)
+            PerformanceTelemetryManager.shared.recordEvent(
+                category: "hapticSuppressed",
+                detail: "\(event) dt=\(deltaLabel)"
+            )
+            return false
+        }
         lastTimestamp = now
         hapticFireCount += 1
         hapticSequence &+= 1
         hapticBus.latestTrigger = HapticSignalTrigger(sequence: hapticSequence, event: event)
+        PerformanceTelemetryManager.shared.recordRender(.hapticFired)
+        PerformanceTelemetryManager.shared.recordEvent(
+            category: "hapticFired",
+            detail: "\(event) seq=\(hapticSequence) dt=\(deltaLabel)"
+        )
         return true
     }
 

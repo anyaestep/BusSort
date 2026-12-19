@@ -167,8 +167,33 @@ public final class GameViewModel {
     @ObservationIgnored let storageKey: String
     @ObservationIgnored let storageDefaults: UserDefaults
     @ObservationIgnored var busIndexByID: [UUID: Int] = [:]
+    @ObservationIgnored var suppressLotCacheResync: Bool = false
+
+    func mutateDockedBus(at busIdx: Int, _ body: (inout Bus) -> Void) {
+        suppressLotCacheResync = true
+        defer { suppressLotCacheResync = false }
+        body(&buses[busIdx])
+    }
 
     private func syncDerivedBusCachesIfNeeded() {
+        if suppressLotCacheResync {
+            var nextDocked: [Bus] = []
+            nextDocked.reserveCapacity(holdingBays.count)
+            for idx in dockedBusIndices where idx < buses.count {
+                switch buses[idx].state {
+                case .inBay, .drivingToBay, .departing:
+                    nextDocked.append(buses[idx])
+                default:
+                    break
+                }
+            }
+            if dockedBuses != nextDocked {
+                dockedBuses = nextDocked
+            }
+            syncActiveBayAcceptedColorsIfNeeded()
+            return
+        }
+
         var nextLot: [Bus] = []
         var nextDocked: [Bus] = []
         nextLot.reserveCapacity(buses.count)
@@ -583,6 +608,25 @@ public final class GameViewModel {
 
     public var remainingBusesInLotCount: Int {
         lotBuses.count + tunnels.reduce(0) { $0 + $1.queuedBuses.count }
+    }
+
+    public func makeTelemetryContext() -> TelemetryGameContext {
+        TelemetryGameContext(
+            levelNumber: levelConfig.levelNumber,
+            gridRows: levelConfig.gridRows,
+            gridCols: levelConfig.gridCols,
+            totalBuses: buses.count,
+            lotBusCount: lotBuses.count,
+            dockedBusCount: dockedBuses.count,
+            remainingPassengers: remainingPassengersCount,
+            isSoundEnabled: isSoundEnabled,
+            isHapticsEnabled: isHapticsEnabled,
+            isZenMode: isZenMode,
+            isFeverMode: isFeverMode,
+            hasRestrictedBoardingArc: levelConfig.hasRestrictedBoardingArc,
+            boardingGateWindow: levelConfig.boardingGateWindow,
+            busVisualStyle: busVisualStyle.rawValue
+        )
     }
 
     public func bus(for id: UUID) -> Bus? {

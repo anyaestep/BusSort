@@ -514,7 +514,6 @@ public struct UniformBusSpriteView: View {
                         Image(systemName: "lock.fill")
                             .font(.system(size: max(6.5, min(9.5, roofW * 0.44)), weight: .black))
                             .foregroundStyle(.white)
-                            .shadow(color: Color.black.opacity(0.45), radius: 1.0, y: 0.5)
                     }
                 }
             }
@@ -607,7 +606,6 @@ public struct UniformBusSpriteView: View {
                         .font(.system(size: max(6.0, badgeSize * 0.46), weight: .black))
                         .foregroundStyle(.white)
                 }
-                .shadow(color: Color.black.opacity(0.32), radius: 1.2, y: 0.6)
                 .rotationEffect(uprightCounterRotation)
             }
         } else if let deadline = moveDeadline {
@@ -657,7 +655,6 @@ public struct UniformBusSpriteView: View {
                     .font(.system(size: max(10.0, badgeSize * 0.86), weight: .bold))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(Color(red: 0.62, green: 0.38, blue: 0.02), Color.white.opacity(0.96))
-                    .shadow(color: Theme.gold.opacity(0.45), radius: 1.5, y: 0.5)
                     .rotationEffect(uprightCounterRotation)
             }
         } else if let altColor = chameleonAlternateColor {
@@ -698,7 +695,6 @@ public struct UniformBusSpriteView: View {
                     Image(systemName: "sparkle")
                         .font(.system(size: max(6.5, badgeSize * 0.42), weight: .black))
                         .foregroundStyle(Theme.gold)
-                        .shadow(color: .black.opacity(0.35), radius: 1)
                         .offset(x: 2.5, y: 2.5)
                 }
             }
