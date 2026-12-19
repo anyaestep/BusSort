@@ -5,19 +5,44 @@ import SwiftUI
 /// - Middle 53.0% height: Parking Lot Grid
 /// - Bottom 10.5% height: 4 Large Chunky Circular 3D Booster Buttons
 public struct BusSortMainView: View {
-    @State private var viewModel: GameViewModel
+    private let externalViewModel: GameViewModel?
+    private let initialLevel: Int?
+    @State private var ownedViewModel: GameViewModel?
     @State private var showingLevelSheet = false
     @State private var menuSheetInitialTab: MenuSheetTab = .settings
     @State private var showingGuideSheet = false
     @State private var boardAnchors = BoardAnchors()
     @Environment(\.scenePhase) private var scenePhase
 
+    public init(viewModel: GameViewModel) {
+        self.externalViewModel = viewModel
+        self.initialLevel = nil
+    }
+
     public init(initialLevel: Int? = nil) {
-        _viewModel = State(initialValue: GameViewModel(levelNumber: initialLevel))
+        self.externalViewModel = nil
+        self.initialLevel = initialLevel
+    }
+
+    private var activeViewModel: GameViewModel? {
+        externalViewModel ?? ownedViewModel
     }
 
     public var body: some View {
         let _ = PerformanceTelemetryManager.shared.recordRender(.mainBody)
+        if let viewModel = activeViewModel {
+            boardContent(viewModel: viewModel)
+        } else {
+            Color.clear
+                .onAppear {
+                    if externalViewModel == nil && ownedViewModel == nil {
+                        ownedViewModel = GameViewModel(levelNumber: initialLevel)
+                    }
+                }
+        }
+    }
+
+    private func boardContent(viewModel: GameViewModel) -> some View {
         GeometryReader { screenGeo in
             let totalWidth = max(320, screenGeo.size.width)
             let totalHeight = max(640, screenGeo.size.height)
@@ -38,7 +63,8 @@ public struct BusSortMainView: View {
             // and snap `cellSize` to 0.5pt for razor-sharp Retina rendering.
             let dockWidth = boardWidth - 24
             let maxGridW = max(160, dockWidth - 22)
-            let maxGridH = max(160, gridAreaHeight - 26)
+            let mutatorTopReserve: CGFloat = viewModel.levelConfig.levelMutator == nil ? 26 : 30
+            let maxGridH = max(160, gridAreaHeight - mutatorTopReserve)
             let rawCellSize = min(maxGridW / CGFloat(cols), maxGridH / CGFloat(rows))
             let cellSize = floor(rawCellSize * 2.0) / 2.0
 
@@ -149,7 +175,7 @@ public struct BusSortMainView: View {
             }
             .coordinateSpace(name: "BusSortBoard")
             .onPreferenceChange(BoardAnchorsPreferenceKey.self) { anchors in
-                if boardAnchors != anchors {
+                if !boardAnchors.isApproximatelyEqual(to: anchors) {
                     boardAnchors = anchors
                 }
             }
@@ -449,7 +475,7 @@ private struct StatusAndMutatorOverlayLayer: View {
                         .shadow(color: Theme.ambientShadow, radius: 3, y: 1)
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, topBayQueueTotalHeight + 2)
+                    .padding(.top, max(0, topBayQueueTotalHeight - 6))
                     Spacer(minLength: 0)
                 }
                 .frame(width: boardWidth, height: totalHeight)

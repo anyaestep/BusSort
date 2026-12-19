@@ -281,6 +281,7 @@ public final class GameViewModel {
         self.storageDefaults = storageDefaults
         self.levelConfig = LevelConfig.forLevel(levelNumber ?? 1)
 
+        var needsImmediateSave = false
         if shouldPersist, let saved = GameProgressStore.load(key: storageKey, defaults: storageDefaults) {
             self.coins = saved.coins
             var restoredBoosters: [BoosterType: Int] = [
@@ -308,6 +309,7 @@ public final class GameViewModel {
             // Migrate pre-XL saves (`[3, 9, 18]`) so the new 27-seat XL bus is enabled automatically!
             if validFilter == Set([3, 9, 18]) {
                 validFilter.insert(27)
+                needsImmediateSave = true
             }
             if !validFilter.isEmpty {
                 self.customCapacityFilter = validFilter
@@ -315,17 +317,24 @@ public final class GameViewModel {
 
             if let requestedLevel = levelNumber {
                 loadLevel(requestedLevel)
+                needsImmediateSave = true
             } else if let active = saved.activeLevel {
-                restoreActiveLevel(active)
+                if restoreActiveLevel(active) {
+                    needsImmediateSave = true
+                }
             } else {
                 loadLevel(saved.currentLevel)
+                needsImmediateSave = true
             }
         } else {
             loadLevel(levelNumber ?? 1)
+            needsImmediateSave = true
         }
 
         self.isInitialized = true
-        saveProgress(immediate: true)
+        if needsImmediateSave {
+            saveProgress(immediate: true)
+        }
     }
 
     // MARK: - Task & Index Management

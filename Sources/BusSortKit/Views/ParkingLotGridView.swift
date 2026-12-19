@@ -68,9 +68,17 @@ public struct ParkingLotGridView: View {
                 )
                 .equatable()
                 .zIndex(0.10)
+
+                MovingRunwayLeadingCapView(
+                    runway: runway,
+                    cellSize: cellSize
+                )
+                .equatable()
+                .allowsHitTesting(false)
+                .zIndex(2.45)
             }
 
-            // Layer 0.6: Pressure-Plate Bridges (plates sit flush beneath holding buses; retracted bridges rise to layer 0.85)
+            // Layer 0.6: Pressure-Plate Bridges (plates sit flush beneath holding buses; retracted bridges share surface 2.5D z-order)
             ForEach(viewModel.pressureBridges) { bridge in
                 let isOpen = viewModel.isPressureBridgeOpen(bridge)
                 let px = (CGFloat(bridge.plateCoord.col) + 0.5) * cellSize
@@ -103,7 +111,7 @@ public struct ParkingLotGridView: View {
                     viewModel.tapPressureBridge(bridge.id)
                 }
                 .position(x: bx, y: by)
-                .zIndex(isOpen ? 0.16 : (0.85 + Double(bridge.bridgeCoord.row) * 0.01))
+                .zIndex(isOpen ? 0.16 : (1.0 + Double(bridge.bridgeCoord.row) * 0.01))
 
                 if isOpen {
                     PressurePlateAnchorBadgeView(color: bridge.color, tileSize: cellSize)
@@ -129,10 +137,10 @@ public struct ParkingLotGridView: View {
                     viewModel.tapPhaseGate(gate.id)
                 }
                 .position(x: gx, y: gy)
-                .zIndex(gate.isOpen ? 0.17 : (0.85 + Double(gate.coord.row) * 0.01))
+                .zIndex(gate.isOpen ? 0.17 : (1.0 + Double(gate.coord.row) * 0.01))
             }
 
-            // Layer 1a: Recessed lavender-limestone bay wells under Underground buses (`bus.layer > 0`)
+            // Layer 1a: Recessed slate pit wells under Underground buses (`bus.layer > 0`)
             ForEach(inLotBuses.filter { $0.layer > 0 }) { bus in
                 let bounds = bus.gridBounds
                 let spanCols = CGFloat(bounds.maxCol - bounds.minCol + 1)
@@ -140,22 +148,31 @@ public struct ParkingLotGridView: View {
                 let isHorizontal = bus.direction.isHorizontal
                 let busThickness = HoldingBaysView.gridBusWidth(for: cellSize)
                 let cellSpan = isHorizontal ? spanCols : spanRows
-                let busLength = max(busThickness * 1.4, cellSpan * cellSize - 2.6)
-                let frameW = (isHorizontal ? busLength : busThickness) + 3.0
-                let frameH = (isHorizontal ? busThickness : busLength) + 3.0
+                let frameW = isHorizontal ? (cellSpan * cellSize - 1.4) : (cellSize - 1.8)
+                let frameH = isHorizontal ? (cellSize - 1.8) : (cellSpan * cellSize - 1.4)
+                let cornerRadius = max(5.0, busThickness * 0.36)
                 let centerX = (CGFloat(bounds.minCol) + spanCols * 0.5) * cellSize
                 let centerY = (CGFloat(bounds.minRow) + spanRows * 0.5) * cellSize
 
-                RoundedRectangle(cornerRadius: max(5.0, busThickness * 0.36), style: .continuous)
-                    .fill(Color(red: 0.72, green: 0.76, blue: 0.84).opacity(0.58))
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(red: 0.56, green: 0.61, blue: 0.70).opacity(0.46))
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color(red: 0.24, green: 0.28, blue: 0.38).opacity(0.32))
+                            .frame(height: 2.0)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: max(5.0, busThickness * 0.36), style: .continuous)
-                            .strokeBorder(Color(red: 0.48, green: 0.54, blue: 0.66).opacity(0.42), lineWidth: 1.0)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                Color(red: 0.36, green: 0.42, blue: 0.54).opacity(0.54),
+                                style: StrokeStyle(lineWidth: 1.0, dash: [3, 2])
+                            )
                     )
                     .frame(width: frameW, height: frameH)
                     .position(x: centerX, y: centerY)
                     .allowsHitTesting(false)
-                    .zIndex(0.20 + Double(bounds.maxRow) * 0.005)
+                    .zIndex(0.20 + Double(bounds.maxRow) * 0.001)
                     .transition(.opacity)
             }
 
@@ -166,7 +183,7 @@ public struct ParkingLotGridView: View {
                 PlanterObstacleTileView(tileSize: max(12, cellSize - 3.0))
                     .equatable()
                     .position(x: ox, y: oy)
-                    .zIndex(0.85 + Double(obs.row) * 0.01)
+                    .zIndex(1.0 + Double(obs.row) * 0.01)
             }
 
             // Layer 2b: Color-Keyed Barriers (Levels 22+)
@@ -184,34 +201,54 @@ public struct ParkingLotGridView: View {
                     viewModel.tapBarrier(barrier.id)
                 }
                 .position(x: bx, y: by)
-                .zIndex(0.85 + Double(barrier.coord.row) * 0.01)
+                .zIndex(1.0 + Double(barrier.coord.row) * 0.01)
                 .transition(.scale(scale: 0.2).combined(with: .opacity))
             }
 
-            // Layer 2c: Garage Tunnels (Levels 28+)
+            // Layer 2c: Garage Tunnels (Levels 28+) + Floating remaining count badges
             ForEach(viewModel.tunnels) { tunnel in
                 let tx = (CGFloat(tunnel.coord.col) + 0.5) * cellSize
                 let ty = (CGFloat(tunnel.coord.row) + 0.5) * cellSize
+                let tunnelTileSize = max(14, cellSize - 1.5)
                 GarageTunnelTileView(
                     tunnel: tunnel,
-                    tileSize: max(14, cellSize - 1.5),
+                    tileSize: tunnelTileSize,
                     isRecentlySpawned: viewModel.recentlySpawnedTunnelIDs.contains(tunnel.id)
                 )
                 .equatable()
                 .position(x: tx, y: ty)
-                .zIndex(0.85 + Double(tunnel.coord.row) * 0.01)
+                .zIndex(1.0 + Double(tunnel.coord.row) * 0.01)
+
+                if !tunnel.queuedBuses.isEmpty {
+                    GarageTunnelCountBadgeView(
+                        count: tunnel.queuedBuses.count,
+                        tileSize: tunnelTileSize
+                    )
+                    .equatable()
+                    .position(x: tx, y: ty)
+                    .allowsHitTesting(false)
+                    .zIndex(2.55)
+                }
             }
 
             // Layer 1b (Underground) & Layer 3 (Surface): 4-Direction Vehicles
             ForEach(inLotBuses) { bus in
+                let isUnderground = bus.layer > 0
+                let isBlocker = viewModel.blockerBusID == bus.id
+                let isHinted = viewModel.hintedBusID == bus.id
+                let isExpired = viewModel.expiredBusID == bus.id
+                let busZIndex: Double = isUnderground
+                    ? (0.25 + Double(bus.gridBounds.maxRow) * 0.005)
+                    : (isExpired ? 30 : (isBlocker || isHinted ? 20 : 1.0 + Double(bus.gridBounds.maxRow) * 0.01))
+
                 ParkingLotBusView(
                     bus: bus,
                     cellSize: cellSize,
                     activeStyle: activeStyle,
                     isBlockedTap: viewModel.blockedBusID == bus.id,
-                    isBlocker: viewModel.blockerBusID == bus.id,
-                    isHinted: viewModel.hintedBusID == bus.id,
-                    isExpired: viewModel.expiredBusID == bus.id,
+                    isBlocker: isBlocker,
+                    isHinted: isHinted,
+                    isExpired: isExpired,
                     hasBlockedFocus: hasBlockedFocus,
                     isVIPModeActive: viewModel.isVIPAirliftModeActive,
                     isRecentlySurfaced: bus.layer == 0 && viewModel.recentlySurfacedBusIDs.contains(bus.id)
@@ -221,6 +258,7 @@ public struct ParkingLotGridView: View {
                     }
                 }
                 .equatable()
+                .zIndex(busZIndex)
                 .transition(.identity)
             }
 

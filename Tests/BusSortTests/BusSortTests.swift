@@ -3142,6 +3142,15 @@ struct BusSortTests {
         #expect(lotShadowCount <= 2)
         #expect(lotFeaturesSource.contains("struct ParkingLotBusView: View, Equatable"))
         #expect(lotFeaturesSource.contains("struct MovingRunwayTrackView: View, Equatable"))
+        #expect(!lotCode.contains { $0.contains(".zIndex(") })
+
+        let gridSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/ParkingLotGridView.swift"),
+            encoding: .utf8
+        )
+        #expect(gridSource.contains(".equatable()\n                .zIndex(busZIndex)"))
+        #expect(gridSource.contains("GarageTunnelCountBadgeView"))
+        #expect(gridSource.contains(".zIndex(2.55)"))
 
         let stationSource = try String(
             contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/StationQueuesView.swift"),
@@ -3158,5 +3167,190 @@ struct BusSortTests {
         )
         #expect(telemetrySource.contains("vm_deallocate"))
         #expect(telemetrySource.contains("@ObservationIgnored private var isRecordingActive: Bool"))
+    }
+
+    @Test("Build 13 eliminates eager BusSortMainView GameViewModel init loop and UserDefaults write storm")
+    @MainActor
+    func testNoEagerViewModelLoopAndCleanRestoreSkipsSaveAndEmptyBoarding() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let mainViewSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortKit/Views/BusSortMainView.swift"),
+            encoding: .utf8
+        )
+        #expect(!mainViewSource.contains("State(initialValue: GameViewModel("))
+
+        let appSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/BusSortApp/BusSortApp.swift"),
+            encoding: .utf8
+        )
+        #expect(appSource.contains("@State private var viewModel = GameViewModel()"))
+        #expect(appSource.contains("BusSortMainView(viewModel: viewModel)"))
+
+        // Verify BoardAnchors sub-pixel jitter filter
+        let a = BoardAnchors(
+            lotGridFrame: CGRect(x: 10, y: 20, width: 300, height: 300),
+            bayFrames: [0: CGRect(x: 12, y: 40, width: 44, height: 64)],
+            bayScale: 1.0,
+            gatePoint: CGPoint(x: 160, y: 120)
+        )
+        let jitter = BoardAnchors(
+            lotGridFrame: CGRect(x: 10.1, y: 20.05, width: 300, height: 300),
+            bayFrames: [0: CGRect(x: 12.1, y: 40.05, width: 44, height: 64)],
+            bayScale: 1.05,
+            gatePoint: CGPoint(x: 160.1, y: 120.05)
+        )
+        let moved = BoardAnchors(
+            lotGridFrame: CGRect(x: 12.0, y: 20, width: 300, height: 300),
+            bayFrames: [0: CGRect(x: 12, y: 40, width: 44, height: 64)],
+            bayScale: 1.0,
+            gatePoint: CGPoint(x: 160, y: 120)
+        )
+        #expect(a.isApproximatelyEqual(to: jitter))
+        #expect(!a.isApproximatelyEqual(to: moved))
+
+        // Verify clean save restore does NOT rewrite UserDefaults or fire empty boardingStart waves
+        let suiteName = "BusSortTest.CleanRestore.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let storageKey = "test.clean.restore"
+
+        let redBus = Bus(
+            color: .crimson,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 2), GridCoord(row: 3, col: 2)],
+            state: .inBay(bayIndex: 1)
+        )
+        let blueBus = Bus(
+            color: .cobalt,
+            capacity: 3,
+            direction: .up,
+            cells: [GridCoord(row: 2, col: 5), GridCoord(row: 3, col: 5)],
+            state: .inLot
+        )
+        let config = LevelConfig(
+            levelNumber: 10,
+            gridRows: 10,
+            gridCols: 10,
+            holdingBayCount: 5,
+            allowedCapacities: [3],
+            colorCount: 3,
+            targetFillDensity: 0.2
+        )
+        let fullCircle = (0..<GameViewModel.revolvingCircleGroupCapacity).map { slot in
+            Passenger(color: .emerald, queueIndex: -1, circleSlot: slot)
+        }
+        let cleanActive = SavedActiveLevelState(
+            config: config,
+            seed: 99,
+            buses: [redBus, blueBus],
+            obstacles: [],
+            tunnels: [],
+            barriers: [],
+            runways: [],
+            phaseGates: [],
+            pressureBridges: [],
+            turboBayIndex: 2,
+            turboBayColor: .cobalt,
+            holdingBays: [nil, redBus.id, nil, nil, nil],
+            circlePassengers: fullCircle,
+            queues: [[], []],
+            solutionOrder: [redBus.id, blueBus.id],
+            totalPassengersInLevel: fullCircle.count * LevelConfig.groupBatchSize,
+            totalBoardedPassengers: 0,
+            departedBusCount: 0,
+            boostersUsedInCurrentLevel: 0,
+            initialLevel: nil
+        )
+        let saved = SavedGameProgress(
+            currentLevel: 10,
+            highestUnlockedLevel: 10,
+            completedLevels: [1],
+            levelStars: [1: 3],
+            isSoundEnabled: false,
+            isHapticsEnabled: true,
+            isZenMode: false,
+            coins: 500,
+            boosterCounts: [:],
+            customCapacityFilter: Bus.allValidCapacities,
+            activeLevel: cleanActive,
+            busVisualStyle: .clayExtruded
+        )
+        GameProgressStore.save(saved, key: storageKey, defaults: defaults)
+
+        var didChangeCount = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: defaults,
+            queue: nil
+        ) { _ in
+            didChangeCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let telemetry = PerformanceTelemetryManager.shared
+        let prevDebug = telemetry.isDebugModeEnabled
+        telemetry.isDebugModeEnabled = true
+        telemetry.resetTelemetry()
+        defer { telemetry.isDebugModeEnabled = prevDebug }
+
+        let vm = GameViewModel(
+            animationsEnabled: true,
+            persistenceEnabled: true,
+            storageKey: storageKey,
+            storageDefaults: defaults
+        )
+        #expect(vm.levelConfig.levelNumber == 10)
+        #expect(didChangeCount == 0)
+        #expect(telemetry.eventCount == 0)
+        #expect(!vm.isProcessingWave)
+    }
+
+    @Test("PerformanceTelemetryManager distinguishes iCloud Drive URLs from on-device folders accurately")
+    @MainActor
+    func testTelemetryCloudURLDetectionAndHonestExportMessage() throws {
+        let iCloudURL = URL(fileURLWithPath: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Telemetry")
+        let localURL = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application/1234/Documents/Telemetry")
+        #expect(PerformanceTelemetryManager.isCloudDriveURL(iCloudURL))
+        #expect(!PerformanceTelemetryManager.isCloudDriveURL(localURL))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BusSortTelemetryCloudTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = "BusSortTest.TelemetryCloud.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = PerformanceTelemetryManager(
+            storageKey: "test.telemetry.cloud",
+            storageDefaults: defaults,
+            autoStartIfPersisted: false
+        )
+        let context = TelemetryGameContext(
+            levelNumber: 274,
+            gridRows: 16,
+            gridCols: 16,
+            totalBuses: 43,
+            lotBusCount: 31,
+            dockedBusCount: 1,
+            remainingPassengers: 495,
+            isSoundEnabled: false,
+            isHapticsEnabled: true,
+            isZenMode: false,
+            isFeverMode: false,
+            hasRestrictedBoardingArc: true,
+            boardingGateWindow: 9,
+            busVisualStyle: "Soft Clay 2.5D"
+        )
+        let result = manager.exportReportToDisk(context: context, directoryOverride: tempDir)
+        #expect(result.localURL != nil)
+        #expect(result.iCloudURL == nil)
+        #expect(result.statusMessage.contains("on iPhone"))
     }
 }

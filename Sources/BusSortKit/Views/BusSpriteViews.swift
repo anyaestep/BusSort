@@ -452,7 +452,7 @@ public struct UniformBusSpriteView: View {
             ? Color.black.opacity(0.38)
             : (isUnassignedWildcard
                 ? Color(red: 0.54, green: 0.34, blue: 0.04).opacity(0.45)
-                : color.deepShadowColor.opacity(0.48))
+                : color.deepShadowColor.opacity(0.56))
 
         let roofGradient: LinearGradient = {
             if seatsFilled != nil {
@@ -460,7 +460,9 @@ public struct UniformBusSpriteView: View {
             }
             switch style {
             case .clayExtruded:
-                return LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                let isBrightHue = !isMystery && (color == .amber || color == .lime || color == .cyan)
+                let topGlossOpacity: Double = isBrightHue ? 0.18 : 0.28
+                return LinearGradient(colors: [Color.white.opacity(topGlossOpacity), Color.white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)
             case .mattePillow:
                 return LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing)
             case .classicSatin:
@@ -529,28 +531,34 @@ public struct UniformBusSpriteView: View {
 
     @ViewBuilder
     private func lotRoofMarkings(roofW: CGFloat, roofH: CGFloat, medallionBg: Color) -> some View {
-        // Subtle class roof accent seams for 3-cell Minibus, 4-cell City Coach, and 5-cell XL Coach
-        if capacity >= 27 {
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
-                Spacer(minLength: 0)
-                Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
-                Spacer(minLength: 0)
-                Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
-                Spacer(minLength: 0)
+        let isVerticalBus = abs(sin(uprightCounterRotation.radians)) < 0.5
+        let maxVerticalPillWidth = max(12, thickness - 1.5)
+        let splitArrowOffsetY: CGFloat = secondaryColor != nil ? -roofH * 0.14 : 0
+
+        // Subtle class roof accent seams for 3-cell Minibus, 4-cell City Coach, and 5-cell XL Coach (skipped on split buses)
+        if secondaryColor == nil {
+            if capacity >= 27 {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
+                    Spacer(minLength: 0)
+                }
+            } else if capacity >= 18 {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
+                    Spacer(minLength: 0)
+                }
+            } else if capacity >= 9 {
+                Rectangle().fill(Color.white.opacity(0.20)).frame(width: roofW - 4, height: 0.9)
+                    .offset(y: roofH * 0.24)
             }
-        } else if capacity >= 18 {
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
-                Spacer(minLength: 0)
-                Rectangle().fill(Color.white.opacity(0.24)).frame(width: roofW - 4, height: 1.0)
-                Spacer(minLength: 0)
-            }
-        } else if capacity >= 9 {
-            Rectangle().fill(Color.white.opacity(0.20)).frame(width: roofW - 4, height: 0.9)
-                .offset(y: roofH * 0.24)
         }
 
         // Subtle color-symbol watermark near rear of roof (or rear-cabin lock seal on Sequential Split Coaches)
@@ -564,7 +572,7 @@ public struct UniformBusSpriteView: View {
                     .foregroundStyle(.white.opacity(0.95))
             }
             .rotationEffect(uprightCounterRotation)
-            .offset(y: roofH * 0.28)
+            .offset(y: roofH * 0.24)
         } else if !isMystery && !isUnassignedWildcard && lockRemaining == 0 && requiredUnlockColor == nil && chameleonAlternateColor == nil && moveDeadline == nil && roofH >= 24 {
             Image(systemName: color.symbolName)
                 .font(.system(size: min(8.0, roofW * 0.44), weight: .bold))
@@ -579,19 +587,38 @@ public struct UniformBusSpriteView: View {
                 Image(systemName: "chevron.up")
                     .font(.system(size: max(6.5, badgeSize * 0.38), weight: .black))
                     .foregroundStyle(.white.opacity(0.92))
-                HStack(spacing: 1.5) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: max(6.0, badgeSize * 0.38), weight: .bold))
-                    Text("\(lockRemaining)")
-                        .font(.system(size: max(7.5, badgeSize * 0.50), weight: .black, design: .rounded))
-                        .monospacedDigit()
+                if isVerticalBus {
+                    VStack(spacing: 0.5) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: max(5.5, badgeSize * 0.34), weight: .bold))
+                        Text("\(lockRemaining)")
+                            .font(.system(size: max(7.0, badgeSize * 0.46), weight: .black, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .foregroundStyle(Color(red: 0.10, green: 0.28, blue: 0.48))
+                    .padding(.horizontal, 2.0)
+                    .padding(.vertical, 1.5)
+                    .frame(maxWidth: maxVerticalPillWidth)
+                    .background(RoundedRectangle(cornerRadius: 4.5, style: .continuous).fill(Color.white.opacity(0.92)))
+                    .rotationEffect(uprightCounterRotation)
+                } else {
+                    HStack(spacing: 1.5) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: max(6.0, badgeSize * 0.38), weight: .bold))
+                        Text("\(lockRemaining)")
+                            .font(.system(size: max(7.5, badgeSize * 0.50), weight: .black, design: .rounded))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(Color(red: 0.10, green: 0.28, blue: 0.48))
+                    .padding(.horizontal, 3.5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.white.opacity(0.92)))
+                    .rotationEffect(uprightCounterRotation)
                 }
-                .foregroundStyle(Color(red: 0.10, green: 0.28, blue: 0.48))
-                .padding(.horizontal, 3.5)
-                .padding(.vertical, 1.5)
-                .background(Capsule().fill(Color.white.opacity(0.92)))
-                .rotationEffect(uprightCounterRotation)
             }
+            .offset(y: splitArrowOffsetY)
         } else if !isMystery, let reqColor = requiredUnlockColor {
             VStack(spacing: 1.5) {
                 Image(systemName: "chevron.up")
@@ -608,29 +635,52 @@ public struct UniformBusSpriteView: View {
                 }
                 .rotationEffect(uprightCounterRotation)
             }
+            .offset(y: splitArrowOffsetY)
         } else if let deadline = moveDeadline {
             let isUrgent = deadline <= 4
             VStack(spacing: 1.5) {
                 Image(systemName: "chevron.up")
                     .font(.system(size: max(6.5, badgeSize * 0.38), weight: .black))
                     .foregroundStyle(.white.opacity(0.92))
-                HStack(spacing: 1.5) {
-                    Image(systemName: "timer")
-                        .font(.system(size: max(6.0, badgeSize * 0.36), weight: .black))
-                    Text("\(deadline)")
-                        .font(.system(size: max(7.5, badgeSize * 0.48), weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
+                if isVerticalBus {
+                    VStack(spacing: 0.5) {
+                        Image(systemName: "timer")
+                            .font(.system(size: max(5.5, badgeSize * 0.34), weight: .black))
+                        Text("\(deadline)")
+                            .font(.system(size: max(7.0, badgeSize * 0.46), weight: .black, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .foregroundStyle(isUrgent ? .white : Color(red: 0.36, green: 0.18, blue: 0.02))
+                    .padding(.horizontal, 2.0)
+                    .padding(.vertical, 1.5)
+                    .frame(maxWidth: maxVerticalPillWidth)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(isUrgent ? Color(red: 0.94, green: 0.22, blue: 0.24) : Color(red: 1.0, green: 0.90, blue: 0.44))
+                    )
+                    .rotationEffect(uprightCounterRotation)
+                } else {
+                    HStack(spacing: 1.5) {
+                        Image(systemName: "timer")
+                            .font(.system(size: max(6.0, badgeSize * 0.36), weight: .black))
+                        Text("\(deadline)")
+                            .font(.system(size: max(7.5, badgeSize * 0.48), weight: .black, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(isUrgent ? .white : Color(red: 0.36, green: 0.18, blue: 0.02))
+                    .padding(.horizontal, 3.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule().fill(isUrgent ? Color(red: 0.94, green: 0.22, blue: 0.24) : Color(red: 1.0, green: 0.90, blue: 0.44))
+                    )
+                    .rotationEffect(uprightCounterRotation)
                 }
-                .foregroundStyle(isUrgent ? .white : Color(red: 0.36, green: 0.18, blue: 0.02))
-                .padding(.horizontal, 3.5)
-                .padding(.vertical, 1.5)
-                .background(
-                    Capsule().fill(isUrgent ? Color(red: 0.94, green: 0.22, blue: 0.24) : Color(red: 1.0, green: 0.90, blue: 0.44))
-                )
-                .rotationEffect(uprightCounterRotation)
             }
+            .offset(y: splitArrowOffsetY)
         } else if isMystery {
             VStack(spacing: 1) {
                 Image(systemName: "chevron.up")
@@ -662,28 +712,52 @@ public struct UniformBusSpriteView: View {
                 Image(systemName: "chevron.up")
                     .font(.system(size: max(6.0, badgeSize * 0.36), weight: .black))
                     .foregroundStyle(.white.opacity(0.95))
-                HStack(spacing: 2.0) {
-                    Circle()
-                        .fill(altColor.primaryColor)
-                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 0.9))
-                        .frame(width: max(6.0, badgeSize * 0.42), height: max(6.0, badgeSize * 0.42))
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: max(5.5, badgeSize * 0.38), weight: .black))
-                        .foregroundStyle(.white)
+                if isVerticalBus {
+                    VStack(spacing: 0.5) {
+                        Circle()
+                            .fill(altColor.primaryColor)
+                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 0.9))
+                            .frame(width: max(5.5, badgeSize * 0.38), height: max(5.5, badgeSize * 0.38))
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: max(5.0, badgeSize * 0.34), weight: .black))
+                            .foregroundStyle(.white)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .padding(.horizontal, 2.0)
+                    .padding(.vertical, 1.5)
+                    .frame(maxWidth: maxVerticalPillWidth)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(Color.black.opacity(0.42))
+                            .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).strokeBorder(Color.white.opacity(0.75), lineWidth: 0.7))
+                    )
+                    .rotationEffect(uprightCounterRotation)
+                } else {
+                    HStack(spacing: 2.0) {
+                        Circle()
+                            .fill(altColor.primaryColor)
+                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 0.9))
+                            .frame(width: max(6.0, badgeSize * 0.42), height: max(6.0, badgeSize * 0.42))
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: max(5.5, badgeSize * 0.38), weight: .black))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 3.0)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(Color.black.opacity(0.42))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 0.7))
+                    )
+                    .rotationEffect(uprightCounterRotation)
                 }
-                .padding(.horizontal, 3.0)
-                .padding(.vertical, 1.5)
-                .background(
-                    Capsule()
-                        .fill(Color.black.opacity(0.42))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 0.7))
-                )
-                .rotationEffect(uprightCounterRotation)
             }
+            .offset(y: splitArrowOffsetY)
         } else {
             ZStack {
                 Circle()
                     .fill(medallionBg)
+                    .overlay(Circle().fill(Color.black.opacity(0.22)))
                     .frame(width: badgeSize, height: badgeSize)
 
                 Image(systemName: "arrow.up")
@@ -698,6 +772,7 @@ public struct UniformBusSpriteView: View {
                         .offset(x: 2.5, y: 2.5)
                 }
             }
+            .offset(y: splitArrowOffsetY)
         }
     }
 }

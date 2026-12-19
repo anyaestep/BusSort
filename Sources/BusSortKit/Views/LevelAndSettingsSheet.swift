@@ -20,6 +20,7 @@ struct LevelAndCapacitySettingsSheet: View {
     @State private var didSelectExplicitLevel = false
     @State private var lockedLevelHint: String? = nil
     @State private var showingTelemetryExporter = false
+    @State private var showingTelemetryFolderPicker = false
     @State private var telemetryExportDoc = TelemetryReportDocument()
     @State private var telemetryExportFilename = "BusSort-Telemetry.json"
     @State private var lastExportedFileURL: URL? = nil
@@ -161,9 +162,25 @@ struct LevelAndCapacitySettingsSheet: View {
             ) { result in
                 switch result {
                 case .success(let url):
-                    telemetryStatusBanner = "Exported \(url.lastPathComponent) to iCloud Drive."
+                    if PerformanceTelemetryManager.isCloudDriveURL(url) {
+                        telemetryStatusBanner = "Exported \(url.lastPathComponent) to iCloud Drive."
+                    } else {
+                        telemetryStatusBanner = "Saved on iPhone (not iCloud Drive) — tap Link iCloud Folder once so future saves go straight to iCloud Drive."
+                    }
                 case .failure:
                     telemetryStatusBanner = "Export cancelled — copy remains in Files app (Telemetry folder)."
+                }
+            }
+            .fileImporter(
+                isPresented: $showingTelemetryFolderPicker,
+                allowedContentTypes: [.folder]
+            ) { result in
+                switch result {
+                case .success(let url):
+                    _ = PerformanceTelemetryManager.shared.saveExportFolderBookmark(for: url)
+                    telemetryStatusBanner = PerformanceTelemetryManager.shared.lastExportMessage
+                case .failure:
+                    telemetryStatusBanner = "Folder linking cancelled."
                 }
             }
         }
@@ -434,6 +451,9 @@ struct LevelAndCapacitySettingsSheet: View {
                         telemetryExportDoc = doc
                         telemetryExportFilename = filename
                         showingTelemetryExporter = true
+                    },
+                    onRequestLinkFolder: {
+                        showingTelemetryFolderPicker = true
                     }
                 )
 
@@ -710,6 +730,7 @@ private struct PerformanceTelemetrySettingsCard: View {
     @Binding var lastExportedFileURL: URL?
     @Binding var telemetryStatusBanner: String?
     let onRequestFileExport: (TelemetryReportDocument, String) -> Void
+    let onRequestLinkFolder: () -> Void
 
     private var telemetry: PerformanceTelemetryManager { PerformanceTelemetryManager.shared }
 
@@ -772,9 +793,11 @@ private struct PerformanceTelemetrySettingsCard: View {
                 HStack(spacing: 8) {
                     Button {
                         let result = telemetry.exportReportToDisk(context: viewModel.makeTelemetryContext())
-                        lastExportedFileURL = result.localURL
+                        lastExportedFileURL = result.iCloudURL ?? result.localURL
                         telemetryStatusBanner = result.statusMessage
-                        onRequestFileExport(result.document, result.filename)
+                        if result.iCloudURL == nil {
+                            onRequestFileExport(result.document, result.filename)
+                        }
                     } label: {
                         Label("Save to iCloud", systemImage: "icloud.and.arrow.up")
                             .font(.system(size: 12.5, weight: .bold, design: .rounded))
@@ -809,6 +832,35 @@ private struct PerformanceTelemetrySettingsCard: View {
                             .background(Capsule().fill(Color.secondary.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 8) {
+                    Button(action: onRequestLinkFolder) {
+                        HStack(spacing: 5) {
+                            Image(systemName: telemetry.linkedExportFolderIsCloud ? "checkmark.icloud.fill" : "folder.badge.plus")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(
+                                telemetry.linkedExportFolderName.map { "Linked — \($0) (Change)" }
+                                    ?? "Link iCloud Folder"
+                            )
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(telemetry.linkedExportFolderIsCloud ? Theme.positive : Theme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            Capsule().fill(
+                                telemetry.linkedExportFolderIsCloud
+                                    ? Theme.positive.opacity(0.14)
+                                    : Theme.accent.opacity(0.12)
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
                 }
 
                 Text("\(telemetry.sampleCount) samples • \(telemetry.eventCount) events buffered")

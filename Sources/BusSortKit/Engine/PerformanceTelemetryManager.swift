@@ -158,7 +158,8 @@ public struct TelemetryExportResult: Sendable {
 @Observable
 public final class PerformanceTelemetryManager {
     public static let shared = PerformanceTelemetryManager()
-    public static let debugModeStorageKey = "BusSort.DebugModeEnabled"
+    nonisolated public static let debugModeStorageKey = "BusSort.DebugModeEnabled"
+    nonisolated public static let exportFolderBookmarkStorageKey = "BusSort.TelemetryExportFolderBookmark"
     public static let maxSamples = 300
     public static let maxEvents = 250
 
@@ -190,6 +191,8 @@ public final class PerformanceTelemetryManager {
     public private(set) var sampleCount: Int = 0
     public private(set) var eventCount: Int = 0
     public private(set) var lastExportMessage: String? = nil
+    public private(set) var linkedExportFolderName: String? = nil
+    public private(set) var linkedExportFolderIsCloud: Bool = false
 
     // MARK: - Observation-Free Hot-Path State (never triggers SwiftUI redraws!)
 
@@ -233,9 +236,81 @@ public final class PerformanceTelemetryManager {
         let persisted = autoStartIfPersisted ? storageDefaults.bool(forKey: storageKey) : false
         self.isDebugModeEnabled = persisted
         self.isRecordingActive = persisted
+        refreshLinkedExportFolderState()
         if persisted {
             startMonitoringIfNeeded()
         }
+    }
+
+    public static func isCloudDriveURL(_ url: URL) -> Bool {
+        if let vals = try? url.resourceValues(forKeys: [.isUbiquitousItemKey]), vals.isUbiquitousItem == true {
+            return true
+        }
+        let path = url.path
+        if path.contains("Mobile Documents") {
+            return true
+        }
+        if path.localizedCaseInsensitiveContains("icloud") {
+            return true
+        }
+        return false
+    }
+
+    private func refreshLinkedExportFolderState() {
+        guard let bookmark = storageDefaults.data(forKey: Self.exportFolderBookmarkStorageKey) else {
+            linkedExportFolderName = nil
+            linkedExportFolderIsCloud = false
+            return
+        }
+        var isStale = false
+        #if os(macOS)
+        let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
+        #else
+        let resolved = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
+        #endif
+        if let resolved {
+            linkedExportFolderName = resolved.lastPathComponent
+            linkedExportFolderIsCloud = Self.isCloudDriveURL(resolved)
+        } else {
+            linkedExportFolderName = nil
+            linkedExportFolderIsCloud = false
+        }
+    }
+
+    @discardableResult
+    public func saveExportFolderBookmark(for folderURL: URL) -> Bool {
+        let didAccess = folderURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                folderURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        do {
+            #if os(macOS)
+            let data = try folderURL.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+            #else
+            let data = try folderURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            #endif
+            storageDefaults.set(data, forKey: Self.exportFolderBookmarkStorageKey)
+            linkedExportFolderName = folderURL.lastPathComponent
+            linkedExportFolderIsCloud = Self.isCloudDriveURL(folderURL)
+            if linkedExportFolderIsCloud {
+                lastExportMessage = "Linked iCloud folder: \(folderURL.lastPathComponent). Future saves go straight to iCloud Drive."
+            } else {
+                lastExportMessage = "Linked folder: \(folderURL.lastPathComponent) (on device — choose iCloud Drive to sync to Mac)."
+            }
+            return true
+        } catch {
+            lastExportMessage = "Could not link folder \(folderURL.lastPathComponent)."
+            return false
+        }
+    }
+
+    public func clearExportFolderBookmark() {
+        storageDefaults.removeObject(forKey: Self.exportFolderBookmarkStorageKey)
+        linkedExportFolderName = nil
+        linkedExportFolderIsCloud = false
+        lastExportMessage = "Unlinked export folder."
     }
 
     // MARK: - Zero-Overhead Hot-Path Recorders (read ONLY @ObservationIgnored storage)
@@ -496,7 +571,48 @@ public final class PerformanceTelemetryManager {
         }
 
         var iCloudURL: URL?
+        var linkedFolderURL: URL?
         if directoryOverride == nil,
+           let bookmark = storageDefaults.data(forKey: Self.exportFolderBookmarkStorageKey) {
+            var isStale = false
+            #if os(macOS)
+            let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
+            #else
+            let resolved = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
+            #endif
+            if let folderURL = resolved {
+                let didAccess = folderURL.startAccessingSecurityScopedResource()
+                defer {
+                    if didAccess {
+                        folderURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+                let targetFile = folderURL.appendingPathComponent(filename)
+                do {
+                    try data.write(to: targetFile, options: .atomic)
+                    linkedFolderURL = targetFile
+                    if Self.isCloudDriveURL(folderURL) {
+                        iCloudURL = targetFile
+                    }
+                    if isStale {
+                        #if os(macOS)
+                        if let refreshed = try? folderURL.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                            storageDefaults.set(refreshed, forKey: Self.exportFolderBookmarkStorageKey)
+                        }
+                        #else
+                        if let refreshed = try? folderURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                            storageDefaults.set(refreshed, forKey: Self.exportFolderBookmarkStorageKey)
+                        }
+                        #endif
+                    }
+                } catch {
+                    linkedFolderURL = nil
+                }
+            }
+        }
+
+        if directoryOverride == nil,
+           iCloudURL == nil,
            let ubiquityRoot = fm.url(forUbiquityContainerIdentifier: nil) {
             let iCloudFolder = ubiquityRoot
                 .appendingPathComponent("Documents", isDirectory: true)
@@ -512,10 +628,12 @@ public final class PerformanceTelemetryManager {
         }
 
         let status: String
-        if iCloudURL != nil {
-            status = "Saved \(filename) to iCloud Drive & Files app."
+        if let cloudURL = iCloudURL {
+            status = "Saved \(filename) directly to iCloud Drive (\(cloudURL.deletingLastPathComponent().lastPathComponent))."
+        } else if let linkedURL = linkedFolderURL {
+            status = "Saved \(filename) to linked folder \(linkedURL.deletingLastPathComponent().lastPathComponent) (on device — choose iCloud Drive to sync)."
         } else if localURL != nil {
-            status = "Saved \(filename) to Files app (On My iPhone → Telemetry). Choose iCloud Drive in the picker to sync."
+            status = "Saved \(filename) on iPhone (Files → On My iPhone → Telemetry). Link iCloud Drive once to save directly to iCloud."
         } else {
             status = "Prepared \(filename). Choose iCloud Drive in the picker to save."
         }

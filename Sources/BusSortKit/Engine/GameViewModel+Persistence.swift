@@ -123,7 +123,8 @@ extension GameViewModel {
         }
     }
 
-    func restoreActiveLevel(_ active: SavedActiveLevelState) {
+    @discardableResult
+    func restoreActiveLevel(_ active: SavedActiveLevelState) -> Bool {
         cancelAllInFlightTasks()
         self.levelConfig = active.config
         self.currentLevelSeed = active.seed
@@ -135,6 +136,7 @@ extension GameViewModel {
             buses: &restoredBuses,
             holdingBays: &restoredBays
         )
+        var didNormalizeState = extraDeparted > 0
         var restoredTunnels = active.tunnels ?? []
         if isZenMode {
             clearMoveDeadlines(buses: &restoredBuses, tunnels: &restoredTunnels)
@@ -194,6 +196,7 @@ extension GameViewModel {
         let cap = Self.revolvingCircleGroupCapacity
         let hasOutOfRangeSlot = circlePassengers.contains { ($0.circleSlot ?? 0) >= cap }
         if circlePassengers.count > cap || hasOutOfRangeSlot {
+            didNormalizeState = true
             let sorted = circlePassengers.sorted { ($0.circleSlot ?? Int.max) < ($1.circleSlot ?? Int.max) }
             var kept = Array(sorted.prefix(cap))
             for idx in kept.indices {
@@ -211,16 +214,24 @@ extension GameViewModel {
         }
 
         // Top up any open carousel slots and evaluate/board so restored boards never softlock!
-        _ = refillOpenCircleSlotsFromActiveQueue()
+        let refilledCircle = refillOpenCircleSlotsFromActiveQueue()
+        if refilledCircle {
+            didNormalizeState = true
+        }
         if animationsEnabled {
             evaluateWinOrLossState()
-            if status == .playing {
+            let hasReadyDockedBus = dockedBuses.contains { bus in
+                guard case .inBay = bus.state else { return false }
+                return LotGameplayRules.isBusReadyToDepart(bus, circlePassengers: circlePassengers, queues: queues)
+            }
+            if status == .playing && (hasAnyParkedBusMatchingReachablePassengers() || hasReadyDockedBus) {
                 scheduleBoardingWaves()
             }
         } else {
             resolveAllBoardingWavesSynchronously()
         }
         scheduleNextLevelPregenerationIfNeeded()
+        return didNormalizeState
     }
 
     public func resetAllProgress() {

@@ -296,6 +296,7 @@ private struct BusDrivingTransitView: View, Animatable {
                 let baseScale = 1.0 + (g.bayScale - 1.0) * t
                 let activeScale = baseScale * (1.0 + 0.18 * lift)
                 let angleDeg = Self.lerpShortestDegrees(from: g.startAngleDeg, to: g.targetAngleDeg, t: t)
+                let skirtDepth = max(2.4, min(3.6, g.busThickness * 0.16))
 
                 ZStack {
                     Ellipse()
@@ -307,19 +308,34 @@ private struct BusDrivingTransitView: View, Animatable {
                         .rotationEffect(.degrees(angleDeg))
                         .offset(y: 4 + 14 * lift)
 
-                    UniformBusSpriteView(
-                        color: transit.color,
-                        secondaryColor: transit.secondaryColor,
-                        capacity: transit.capacity,
-                        thickness: g.busThickness,
-                        length: g.busLength,
-                        isWildcard: isWildcard,
-                        hasAdoptedWildcardColor: hasAdoptedWildcardColor,
-                        isRearCabinLocked: transit.secondaryColor != nil,
-                        uprightCounterRotation: .degrees(-angleDeg),
-                        style: busVisualStyle
-                    )
-                    .rotationEffect(.degrees(angleDeg))
+                    ZStack {
+                        if busVisualStyle == .clayExtruded {
+                            BusExtrudedSkirtView(
+                                color: transit.color,
+                                secondaryColor: transit.secondaryColor,
+                                thickness: g.busThickness,
+                                length: g.busLength,
+                                isWildcard: isWildcard,
+                                hasAdoptedWildcardColor: hasAdoptedWildcardColor
+                            )
+                            .rotationEffect(.degrees(angleDeg))
+                            .offset(y: skirtDepth)
+                        }
+
+                        UniformBusSpriteView(
+                            color: transit.color,
+                            secondaryColor: transit.secondaryColor,
+                            capacity: transit.capacity,
+                            thickness: g.busThickness,
+                            length: g.busLength,
+                            isWildcard: isWildcard,
+                            hasAdoptedWildcardColor: hasAdoptedWildcardColor,
+                            isRearCabinLocked: transit.secondaryColor != nil,
+                            uprightCounterRotation: .degrees(-angleDeg),
+                            style: busVisualStyle
+                        )
+                        .rotationEffect(.degrees(angleDeg))
+                    }
                     .scaleEffect(activeScale)
                 }
                 .position(x: px, y: py)
@@ -330,6 +346,16 @@ private struct BusDrivingTransitView: View, Animatable {
                 let blendedAngleDeg = Self.lerpShortestDegrees(from: sampled.angleDeg, to: g.targetAngleDeg, t: finalApproachT)
                 let scaleT = max(0.0, min(1.0, (t - 0.65) / 0.35))
                 let activeScale = 1.0 + (g.bayScale - 1.0) * scaleT
+                let skirtDepth = max(2.4, min(3.6, g.busThickness * 0.16))
+                let noseCorner = min(g.busThickness * 0.44, g.busLength * 0.28)
+                let tailCorner = min(g.busThickness * 0.24, g.busLength * 0.16)
+                let chassisDrop = UnevenRoundedRectangle(
+                    topLeadingRadius: noseCorner,
+                    bottomLeadingRadius: tailCorner,
+                    bottomTrailingRadius: tailCorner,
+                    topTrailingRadius: noseCorner,
+                    style: .continuous
+                )
 
                 ZStack {
                     // Subtle fading motion/dust dots trailing behind the driving bus (warm gold during Express Chain Fever!)
@@ -348,19 +374,48 @@ private struct BusDrivingTransitView: View, Animatable {
                         }
                     }
 
-                    UniformBusSpriteView(
-                        color: transit.color,
-                        secondaryColor: transit.secondaryColor,
-                        capacity: transit.capacity,
-                        thickness: g.busThickness,
-                        length: g.busLength,
-                        isWildcard: isWildcard,
-                        hasAdoptedWildcardColor: hasAdoptedWildcardColor,
-                        isRearCabinLocked: transit.secondaryColor != nil,
-                        uprightCounterRotation: .degrees(-blendedAngleDeg),
-                        style: busVisualStyle
-                    )
-                    .rotationEffect(.degrees(blendedAngleDeg))
+                    ZStack {
+                        if busVisualStyle == .clayExtruded {
+                            // Zero-blur 2-layer flat contact shadow matching ParkingLotBusView
+                            chassisDrop
+                                .fill(Color(red: 0.14, green: 0.18, blue: 0.26).opacity(0.06))
+                                .frame(width: g.busThickness + 1.0, height: g.busLength + 0.6)
+                                .rotationEffect(.degrees(blendedAngleDeg))
+                                .offset(y: skirtDepth + 1.5)
+
+                            chassisDrop
+                                .fill(Color(red: 0.14, green: 0.18, blue: 0.26).opacity(0.16))
+                                .frame(width: g.busThickness, height: g.busLength)
+                                .rotationEffect(.degrees(blendedAngleDeg))
+                                .offset(y: skirtDepth + 0.9)
+
+                            // Screen-space 2.5D extruded lower skirt for seamless lot-to-bay continuity
+                            BusExtrudedSkirtView(
+                                color: transit.color,
+                                secondaryColor: transit.secondaryColor,
+                                thickness: g.busThickness,
+                                length: g.busLength,
+                                isWildcard: isWildcard,
+                                hasAdoptedWildcardColor: hasAdoptedWildcardColor
+                            )
+                            .rotationEffect(.degrees(blendedAngleDeg))
+                            .offset(y: skirtDepth)
+                        }
+
+                        UniformBusSpriteView(
+                            color: transit.color,
+                            secondaryColor: transit.secondaryColor,
+                            capacity: transit.capacity,
+                            thickness: g.busThickness,
+                            length: g.busLength,
+                            isWildcard: isWildcard,
+                            hasAdoptedWildcardColor: hasAdoptedWildcardColor,
+                            isRearCabinLocked: transit.secondaryColor != nil,
+                            uprightCounterRotation: .degrees(-blendedAngleDeg),
+                            style: busVisualStyle
+                        )
+                        .rotationEffect(.degrees(blendedAngleDeg))
+                    }
                     .scaleEffect(activeScale)
                     .position(sampled.point)
                 }

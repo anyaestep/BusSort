@@ -46,7 +46,7 @@ struct ParkingLotBusView: View, Equatable {
         let isDimmedByFocus = hasBlockedFocus && !isBlockedTap && !isBlocker
         let frameW = isHorizontal ? busLength : busThickness
         let frameH = isHorizontal ? busThickness : busLength
-        let skirtDepth = max(3.0, busThickness * 0.19)
+        let skirtDepth = max(2.4, min(3.6, busThickness * 0.16))
         let noseCorner = min(busThickness * 0.44, busLength * 0.28)
         let tailCorner = min(busThickness * 0.24, busLength * 0.16)
 
@@ -76,20 +76,29 @@ struct ParkingLotBusView: View, Equatable {
 
         ZStack {
             if activeStyle == .clayExtruded && !isUnderground {
-                // Flat painted ground-contact drop shape avoids ~45 per-bus offscreen Gaussian shadow blurs
-                UnevenRoundedRectangle(
+                // Zero-blur 2-layer concentric flat ground-contact shadow avoids ~45 per-bus offscreen Gaussian blurs
+                let contactShape = UnevenRoundedRectangle(
                     topLeadingRadius: noseCorner,
                     bottomLeadingRadius: tailCorner,
                     bottomTrailingRadius: tailCorner,
                     topTrailingRadius: noseCorner,
                     style: .continuous
                 )
-                .fill(Color(red: 0.14, green: 0.18, blue: 0.26).opacity(0.14))
-                .frame(width: busThickness + 1.5, height: busLength + 1.5)
-                .rotationEffect(bus.direction.rotationAngle)
-                .frame(width: frameW, height: frameH)
-                .offset(y: skirtDepth + 1.8)
-                .allowsHitTesting(false)
+                contactShape
+                    .fill(Color(red: 0.14, green: 0.18, blue: 0.26).opacity(0.06))
+                    .frame(width: busThickness + 1.0, height: busLength + 0.6)
+                    .rotationEffect(bus.direction.rotationAngle)
+                    .frame(width: frameW, height: frameH)
+                    .offset(y: skirtDepth + 1.5)
+                    .allowsHitTesting(false)
+
+                contactShape
+                    .fill(Color(red: 0.14, green: 0.18, blue: 0.26).opacity(0.16))
+                    .frame(width: busThickness, height: busLength)
+                    .rotationEffect(bus.direction.rotationAngle)
+                    .frame(width: frameW, height: frameH)
+                    .offset(y: skirtDepth + 0.9)
+                    .allowsHitTesting(false)
 
                 // Screen-space 2.5D extruded lower skirt applied AFTER rotation so it always projects straight down (+Y)
                 BusExtrudedSkirtView(
@@ -133,7 +142,7 @@ struct ParkingLotBusView: View, Equatable {
                         topTrailingRadius: noseCorner,
                         style: .continuous
                     )
-                    .fill(Color(red: 0.86, green: 0.90, blue: 0.97).opacity(0.24))
+                    .fill(Color(red: 0.34, green: 0.40, blue: 0.52).opacity(0.24))
                     .allowsHitTesting(false)
                 }
             }
@@ -168,10 +177,10 @@ struct ParkingLotBusView: View, Equatable {
         .frame(width: frameW, height: frameH)
         .contentShape(Rectangle())
         .saturation(isUnderground ? 0.72 : 1.0)
-        .opacity(isUnderground ? (isDimmedByFocus ? 0.46 : 0.68) : (isDimmedByFocus ? 0.62 : 1.0))
+        .opacity(isUnderground ? (isDimmedByFocus ? 0.52 : 0.78) : (isDimmedByFocus ? 0.62 : 1.0))
         .scaleEffect(
             isUnderground
-                ? (isBlockedTap ? 0.84 : 0.88)
+                ? (isBlockedTap ? 0.82 : 0.86)
                 : (isExpired
                     ? 1.08
                     : (isHinted || isVIPModeActive
@@ -182,11 +191,6 @@ struct ParkingLotBusView: View, Equatable {
         .position(
             x: centerX + (isBlockedTap ? CGFloat(bus.direction.colDelta) * 4.5 : 0),
             y: centerY + (isBlockedTap ? CGFloat(bus.direction.rowDelta) * 4.5 : 0)
-        )
-        .zIndex(
-            isUnderground
-                ? (0.25 + Double(bounds.maxRow) * 0.005)
-                : (isExpired ? 30 : (isBlocker || isHinted ? 20 : 1.0 + Double(bounds.maxRow) * 0.01))
         )
         .animation(.spring(response: 0.34, dampingFraction: 0.76), value: bus.layer)
         .animation(.spring(response: 0.28, dampingFraction: 0.74), value: isRecentlySurfaced)
@@ -385,8 +389,8 @@ struct LotArchitecturalPadView: View, Equatable {
                         height: CGFloat(b.maxRow - b.minRow + 1) * cellSize - inset * 2
                     )
                     let path = Path(roundedRect: rect, cornerRadius: corner)
-                    context.fill(path, with: .color(Theme.slot.opacity(0.76)))
-                    context.stroke(path, with: .color(Theme.slotEdge.opacity(0.65)), lineWidth: 0.9)
+                    context.fill(path, with: .color(Theme.slot.opacity(0.22)))
+                    context.stroke(path, with: .color(Theme.slotEdge.opacity(0.42)), lineWidth: 0.75)
                 }
             }
             .frame(width: gridW, height: gridH)
@@ -422,7 +426,8 @@ struct LotArchitecturalPadView: View, Equatable {
 }
 
 /// Soft Clay 2.5D Garage Tunnel tile (Levels 28+): shows exit arch facing `tunnel.direction`,
-/// next queued bus color peek, upright blue count pill, or closed matte shutter slats when empty.
+/// next queued bus color peek, or closed matte shutter slats when empty. Remaining count badge is
+/// mounted separately as a floating overlay (`GarageTunnelCountBadgeView`) in `ParkingLotGridView`.
 struct GarageTunnelTileView: View, Equatable {
     let tunnel: GarageTunnel
     let tileSize: CGFloat
@@ -519,27 +524,34 @@ struct GarageTunnelTileView: View, Equatable {
             .rotationEffect(tunnel.direction.rotationAngle)
         }
         .frame(width: tileSize, height: tileSize)
-        .overlay(alignment: .topTrailing) {
-            if !isEmpty {
-                Text("\(tunnel.queuedBuses.count)")
-                    .font(.system(size: max(7.0, tileSize * 0.34), weight: .black, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, max(3.0, tileSize * 0.15))
-                    .padding(.vertical, 1.0)
-                    .background(
-                        Capsule()
-                            .fill(Theme.accent)
-                            .overlay(
-                                Capsule().strokeBorder(Color.white, lineWidth: 1.0)
-                            )
-                    )
-                    .offset(x: 3.0, y: -3.0)
-            }
-        }
         .scaleEffect(isRecentlySpawned ? 1.08 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.65), value: isRecentlySpawned)
         .allowsHitTesting(false)
+    }
+}
+
+/// Lightweight floating remaining-count badge for Garage Tunnels, mounted at `.zIndex(2.55)`
+/// in `ParkingLotGridView` so neighboring surface buses never clip it.
+struct GarageTunnelCountBadgeView: View, Equatable {
+    let count: Int
+    let tileSize: CGFloat
+
+    var body: some View {
+        Text("\(count)")
+            .font(.system(size: max(7.0, tileSize * 0.34), weight: .black, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, max(3.0, tileSize * 0.15))
+            .padding(.vertical, 1.0)
+            .background(
+                Capsule()
+                    .fill(Theme.accent)
+                    .overlay(
+                        Capsule().strokeBorder(Color.white, lineWidth: 1.0)
+                    )
+            )
+            .offset(x: tileSize * 0.30, y: -tileSize * 0.30)
+            .allowsHitTesting(false)
     }
 }
 
@@ -690,7 +702,7 @@ struct MovingRunwayTrackView: View, Equatable {
             let spanCols = bounds.maxCol - bounds.minCol + 1
             let spanRows = bounds.maxRow - bounds.minRow + 1
             let isHorizontal = runway.direction.isHorizontal
-            let inset: CGFloat = 1.2
+            let inset: CGFloat = 0.2
             let trackW = max(8, CGFloat(spanCols) * cellSize - inset * 2)
             let trackH = max(8, CGFloat(spanRows) * cellSize - inset * 2)
             let centerX = (CGFloat(bounds.minCol) + CGFloat(spanCols) * 0.5) * cellSize
@@ -703,26 +715,36 @@ struct MovingRunwayTrackView: View, Equatable {
             ZStack {
                 // Recessed trough base
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Theme.ink.opacity(0.08))
+                    .fill(Theme.ink.opacity(0.14))
 
-                // Neutral slate conveyor track bed perpendicular to the runway axis
+                // Deeper neutral slate conveyor track bed perpendicular to the runway axis
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Theme.road.opacity(0.46), Theme.slot.opacity(0.62)],
+                            colors: [Theme.road.opacity(0.68), Theme.slot.opacity(0.78)],
                             startPoint: isHorizontal ? .top : .leading,
                             endPoint: isHorizontal ? .bottom : .trailing
                         )
                     )
 
-                // Outer metallic rails
+                // Bold outer warm metallic rails
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Theme.slotEdge.opacity(0.88), lineWidth: 1.4)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.86, green: 0.78, blue: 0.62),
+                                Color(red: 0.60, green: 0.56, blue: 0.48)
+                            ],
+                            startPoint: isHorizontal ? .top : .leading,
+                            endPoint: isHorizontal ? .bottom : .trailing
+                        ),
+                        lineWidth: 1.8
+                    )
 
                 // Inner channel groove
-                RoundedRectangle(cornerRadius: max(3.0, cornerRadius - 1.4), style: .continuous)
-                    .strokeBorder(Theme.ink.opacity(0.24), lineWidth: 0.75)
-                    .padding(1.4)
+                RoundedRectangle(cornerRadius: max(3.0, cornerRadius - 1.6), style: .continuous)
+                    .strokeBorder(Theme.ink.opacity(0.28), lineWidth: 0.75)
+                    .padding(1.6)
 
                 // Per-cell directional chevrons
                 ForEach(runway.cells, id: \.self) { cell in
@@ -730,7 +752,7 @@ struct MovingRunwayTrackView: View, Equatable {
                     let localY = (CGFloat(cell.row - bounds.minRow) + 0.5) * cellSize - inset
                     Image(systemName: "chevron.up")
                         .font(.system(size: max(6.5, cellSize * 0.30), weight: .heavy))
-                        .foregroundStyle(Theme.track.opacity(0.74))
+                        .foregroundStyle(Color.white.opacity(0.95))
                         .rotationEffect(runway.direction.rotationAngle)
                         .position(x: localX, y: localY)
                 }
@@ -784,6 +806,71 @@ struct MovingRunwayTrackView: View, Equatable {
                     .strokeBorder(Theme.ink.opacity(0.32), lineWidth: 0.75)
             )
             .frame(width: width, height: height)
+    }
+
+    private var trackBounds: (minRow: Int, maxRow: Int, minCol: Int, maxCol: Int)? {
+        guard let first = runway.cells.first else { return nil }
+        var minR = first.row
+        var maxR = first.row
+        var minC = first.col
+        var maxC = first.col
+        for cell in runway.cells {
+            if cell.row < minR { minR = cell.row }
+            if cell.row > maxR { maxR = cell.row }
+            if cell.col < minC { minC = cell.col }
+            if cell.col > maxC { maxC = cell.col }
+        }
+        return (minR, maxR, minC, maxC)
+    }
+}
+
+/// Compact non-hit-testing leading gold end-cap chevron badge rendered at `.zIndex(2.45)` in
+/// `ParkingLotGridView` so Moving Runway heading and span remain clear under dense traffic.
+struct MovingRunwayLeadingCapView: View, Equatable {
+    let runway: MovingRunway
+    let cellSize: CGFloat
+
+    var body: some View {
+        if let bounds = trackBounds {
+            let midX = (CGFloat(bounds.minCol) + CGFloat(bounds.maxCol - bounds.minCol + 1) * 0.5) * cellSize
+            let midY = (CGFloat(bounds.minRow) + CGFloat(bounds.maxRow - bounds.minRow + 1) * 0.5) * cellSize
+            let capSize = max(11.0, min(14.5, cellSize * 0.42))
+            let pos: CGPoint = {
+                switch runway.direction {
+                case .right:
+                    return CGPoint(x: CGFloat(bounds.maxCol + 1) * cellSize, y: midY)
+                case .left:
+                    return CGPoint(x: CGFloat(bounds.minCol) * cellSize, y: midY)
+                case .down:
+                    return CGPoint(x: midX, y: CGFloat(bounds.maxRow + 1) * cellSize)
+                case .up:
+                    return CGPoint(x: midX, y: CGFloat(bounds.minRow) * cellSize)
+                }
+            }()
+
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.90, blue: 0.48), Theme.gold],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(Color.white.opacity(0.95), lineWidth: 1.2)
+                    )
+
+                Image(systemName: "chevron.up")
+                    .font(.system(size: max(5.5, capSize * 0.52), weight: .black))
+                    .foregroundStyle(Color(red: 0.30, green: 0.16, blue: 0.02))
+                    .rotationEffect(runway.direction.rotationAngle)
+            }
+            .frame(width: capSize, height: capSize)
+            .position(pos)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: runway.direction)
+            .allowsHitTesting(false)
+        }
     }
 
     private var trackBounds: (minRow: Int, maxRow: Int, minCol: Int, maxCol: Int)? {
@@ -887,7 +974,7 @@ struct PressurePlateTileView: View, Equatable {
             RoundedRectangle(cornerRadius: max(2.0, corner * 0.55), style: .continuous)
                 .fill(Theme.road.opacity(isPressed ? 0.42 : 0.28))
                 .overlay(
-                    Image(systemName: "arrow.down.to.line.compact")
+                    Image(systemName: "dot.scope")
                         .font(.system(size: max(6.5, tileSize * 0.34), weight: .black))
                         .foregroundStyle(isPressed ? Color.white : tint)
                 )
@@ -912,27 +999,38 @@ struct PressureBridgeTileView: View, Equatable {
 
         ZStack {
             if isOpen {
-                // Extended sturdy bridge deck with color-matched side rails
+                // Recessed passable road deck with twin color-coded guardrails and subtle plank hairlines
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.92, green: 0.94, blue: 0.97), Color(red: 0.79, green: 0.83, blue: 0.89)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                    .fill(Theme.road.opacity(0.32))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .fill(tint.opacity(0.22))
                     )
                     .overlay(
-                        VStack(spacing: max(2.0, tileSize * 0.14)) {
+                        VStack(spacing: max(3.0, tileSize * 0.20)) {
                             ForEach(0..<3, id: \.self) { _ in
-                                Capsule()
-                                    .fill(Theme.inkFaint.opacity(0.32))
-                                    .frame(width: tileSize * 0.58, height: 1.4)
+                                Rectangle()
+                                    .fill(Theme.ink.opacity(0.18))
+                                    .frame(width: max(6, tileSize - 6.0), height: 0.9)
                             }
                         }
                     )
+                    .overlay {
+                        HStack {
+                            Capsule()
+                                .fill(tint.opacity(0.95))
+                                .frame(width: 2.4)
+                            Spacer(minLength: 0)
+                            Capsule()
+                                .fill(tint.opacity(0.95))
+                                .frame(width: 2.4)
+                        }
+                        .padding(.vertical, 1.2)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(tint, lineWidth: 1.8)
+                            .strokeBorder(tint.opacity(0.55), lineWidth: 0.8)
                     )
             } else {
                 // Retracted chasm gap — impassable until a bus holds the linked plate
@@ -960,27 +1058,34 @@ struct PressureBridgeTileView: View, Equatable {
     }
 }
 
-/// Overlay badge rendered on top of the surface bus holding down a Pressure Plate so players
-/// always know dispatching that bus will retract its color-linked Pressure-Plate Bridge.
+/// Non-occluding perimeter frame and corner pip rendered over a surface bus holding down a Pressure Plate
+/// so windshields, headlights, and heading arrows remain unobstructed.
 struct PressurePlateAnchorBadgeView: View, Equatable {
     let color: PassengerColor
     let tileSize: CGFloat
 
     var body: some View {
-        let badgeSize = max(14, tileSize * 0.72)
+        let frameSize = tileSize + 2.5
+        let corner = max(4.5, frameSize * 0.26)
+        let pipSize: CGFloat = 10.5
+
         ZStack {
-            Circle()
-                .fill(Color.black.opacity(0.22))
-                .offset(y: 1.0)
-            Circle()
-                .fill(color.primaryColor)
-                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.8))
-                .overlay(
-                    Image(systemName: "arrow.down.to.line.compact")
-                        .font(.system(size: max(7, badgeSize * 0.54), weight: .black))
-                        .foregroundStyle(.white)
-                )
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(color.primaryColor.opacity(0.92), lineWidth: 1.9)
+                .frame(width: frameSize, height: frameSize)
+
+            ZStack {
+                Circle()
+                    .fill(color.primaryColor)
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.2))
+                Image(systemName: "dot.scope")
+                    .font(.system(size: 6.0, weight: .black))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: pipSize, height: pipSize)
+            .offset(x: tileSize * 0.30, y: tileSize * 0.30)
         }
-        .frame(width: badgeSize, height: badgeSize)
+        .frame(width: frameSize, height: frameSize)
+        .allowsHitTesting(false)
     }
 }
